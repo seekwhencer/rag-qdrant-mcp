@@ -3,6 +3,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { Router } from './Router/index.js';
 import { McpService } from './Services/McpService.js';
 import { LogService } from './LogService.js';
+import { ImageStore } from './Models/ImageStore.js';
 
 /**
  * Main server class for the rag-qdrant-mcp service.
@@ -23,6 +24,7 @@ export class Server {
         this.docling = docling;
         this.label = '[Server]';
         this.logger = logger || { log: () => {}, error: () => {} };
+        this.imageStore = new ImageStore({ db: this.database, config: this.config, logger: this.logger });
 
         // Log-Buffer + Live-Stream: Logger pusht jede Zeile hier rein.
         this.logService = new LogService(this.logger);
@@ -44,7 +46,7 @@ export class Server {
         });
 
         // MCP service
-        this.mcpService = new McpService({ search: this.search, logger: this.logger });
+        this.mcpService = new McpService({ search: this.search, images: this.imageStore, logger: this.logger });
     }
 
     /**
@@ -61,7 +63,7 @@ export class Server {
         }
 
         // append the routes
-        this.router = new Router(this.config, this.search, this.httpServer, this.mcpService, this.logService, this.database, this.docling, this.logger);
+        this.router = new Router(this.config, this.search, this.httpServer, this.mcpService, this.logService, this.database, this.docling, this.imageStore, this.logger);
         await this.router.define();
         this.app.use(this.router.router);
 

@@ -103,9 +103,10 @@ describe.skipIf(!DOCKER_OK)('FileStore Integration (echte MariaDB via testcontai
             ['ragqdrant', 'files']
         );
         const names = cols.map((c) => c.COLUMN_NAME);
-        for (const col of ['id', 'path', 'size', 'mtime', 'ctime', 'status', 'last_event', 'processed_at', 'deleted_at', 'meta', 'created_at', 'updated_at']) {
+        for (const col of ['id', 'path', 'size', 'mtime', 'ctime', 'status', 'last_event', 'processed_at', 'started_at', 'finished_at', 'deleted_at', 'chunk_count', 'processing_duration_ms', 'created_at', 'updated_at']) {
             expect(names).toContain(col);
         }
+        expect(names).not.toContain('meta');
 
         const [migs] = await database.pool.query('SELECT version FROM schema_migrations ORDER BY version');
         expect(migs.map((m) => m.version)).toContain('001_init.sql');
@@ -119,14 +120,16 @@ describe.skipIf(!DOCKER_OK)('FileStore Integration (echte MariaDB via testcontai
             status: 'done',
             lastEvent: 'create',
             processedAt: '2026-11-16T10:00:05.000Z',
-            customField: 'hello'
+            chunkCount: 7,
+            processingDurationMs: 4321
         });
         expect(e1.path).toBe('int/a.txt');
         expect(e1.size).toBe(100);
         expect(e1.mtime).toBe('2026-11-16T10:00:00.000Z');
-        expect(e1.customField).toBe('hello');
+        expect(e1.chunkCount).toBe(7);
+        expect(e1.processingDurationMs).toBe(4321);
 
-        // Read-back via get(): Row→Entry-Mapping (DATETIME→ISO, meta-Spreizung, kein id/created_at)
+        // Read-back via get(): Row→Entry-Mapping (DATETIME→ISO, kein id/created_at)
         const got = await store.get('int/a.txt');
         expect(got.size).toBe(100);
         expect(got.mtime).toBe('2026-11-16T10:00:00.000Z');
@@ -134,7 +137,8 @@ describe.skipIf(!DOCKER_OK)('FileStore Integration (echte MariaDB via testcontai
         expect(got.status).toBe('done');
         expect(got.lastEvent).toBe('create');
         expect(got.processedAt).toBe('2026-11-16T10:00:05.000Z');
-        expect(got.customField).toBe('hello');
+        expect(got.chunkCount).toBe(7);
+        expect(got.processingDurationMs).toBe(4321);
         expect(got.id).toBeUndefined();
         expect(got.created_at).toBeUndefined();
 
@@ -144,13 +148,15 @@ describe.skipIf(!DOCKER_OK)('FileStore Integration (echte MariaDB via testcontai
         expect(e2.lastEvent).toBe('modify');
         expect(e2.mtime).toBe('2026-11-16T10:00:00.000Z'); // unverändert
         expect(e2.status).toBe('done'); // unverändert
-        expect(e2.customField).toBe('hello'); // meta bleibt erhalten
+        expect(e2.chunkCount).toBe(7); // unverändert
+        expect(e2.processingDurationMs).toBe(4321); // unverändert
 
         const got2 = await store.get('int/a.txt');
         expect(got2.size).toBe(200);
         expect(got2.lastEvent).toBe('modify');
         expect(got2.mtime).toBe('2026-11-16T10:00:00.000Z');
-        expect(got2.customField).toBe('hello');
+        expect(got2.chunkCount).toBe(7);
+        expect(got2.processingDurationMs).toBe(4321);
     });
 
     it('Tombstone: status=deleted + deleted_at, Zeile bleibt erhalten', async () => {

@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
+import { readFile } from 'node:fs/promises';
 import { noopLogger } from '../Utils/logger.js';
 
 /**
@@ -9,10 +10,12 @@ class McpService {
     /**
      * @param {object} params - Service dependencies
      * @param {Search} params.search - Search service
+     * @param {ImageStore} [params.images] - ImageStore (optional; aktiviert list_images/get_image)
      * @param {Logger} [params.logger] - Logger instance
      */
-    constructor({ search, logger }) {
+    constructor({ search, images, logger }) {
         this.search = search;
+        this.images = images;
         this.mcpServer = null;
         this.label = '[MCP]';
         this.logger = logger || noopLogger();
@@ -127,6 +130,57 @@ class McpService {
                 }
             }
         );
+
+        if (this.images) {
+            this.mcpServer.registerTool(
+                'list_images',
+                {
+                    description: 'Listet alle aus einer Datei extrahierten Bilder (Hash, Seite, Caption, Größe). Vorher aufrufen, um verfügbare Bild-Hashes für get_image zu erfahren.',
+                    inputSchema: z.object({
+                        source: z.string().describe('Datei-Pfad (relativ, wie in den Search-Ergebnissen).')
+                    })
+                },
+                async ({ source }) => {
+                    const rows = await this.images.list(source);
+                    if (!rows.length) {
+                        return { content: [{ type: 'text', text: `Keine Bilder für '${source}'.` }], isError: false };
+                    }
+                    const lines = rows.map((r) =>
+                        `- ${r.hash} · S. ${r.page ?? '?'} · ${r.width}x${r.height} · ${Math.round((r.sizeBytes || 0) / 1024)} KB${r.caption ? ` · ${r.caption}` : ''}`);
+                    return {
+                        content: [{ type: 'text', text: `Bilder für ${source}:\n${lines.join('\n')}\n\nAufruf: get_image(hash='<hash>')` }]
+                    };
+                }
+            );
+
+            this.mcpServer.registerTool(
+                'get_image',
+                {
+                    description: 'Liefert ein extrahiertes Bild als Bild-Resource, identifiziert per Hash (aus list_images). Das Bild wird dem Nutzer angezeigt; Vision-Modelle sehen es bei include_image=true.',
+                    inputSchema: z.object({
+                        hash: z.string().describe('Bild-Hash (64 Zeichen, aus list_images).')
+                    })
+                },
+                async ({ hash }) => {
+                    const img = await this.images.resolveByHash(hash);
+                    if (!img) {
+                        return { content: [{ type: 'text', text: `Bild mit Hash '${hash}' nicht gefunden.` }], isError: true };
+                    }
+                    let buf;
+                    try {
+                        buf = await readFile(img.absPath);
+                    } catch (err) {
+                        return { content: [{ type: 'text', text: `Bild-Datei konnte nicht gelesen werden: ${err.message}` }], isError: true };
+                    }
+                    return {
+                        content: [
+                            { type: 'text', text: `Bild (S. ${img.page ?? '?'}, ${img.width}x${img.height}).` },
+                            { type: 'image', data: buf.toString('base64'), mimeType: img.mimeType }
+                        ]
+                    };
+                }
+            );
+        }
 
         return this.mcpServer;
     }

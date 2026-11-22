@@ -126,20 +126,49 @@
       "expand": "Aufklappen",
       "collapse": "Zuklappen",
       "logEmpty": "Keine Log-Zeilen.",
-      "newLines": "{{count}} neue Zeilen"
+      "newLines": "{{count}} neue Zeilen",
+      "retryErrored": "Fehler neu starten"
     },
     "files": {
       "title": "Dateien",
       "path": "Pfad",
       "size": "Größe",
-      "mtime": "Geändert",
+      "finishedAt": "Fertiggestellt",
       "status": "Status",
-      "lastEvent": "Letztes Event"
+      "lastEvent": "Letztes Event",
+      "duration": "Dauer",
+      "requeue": "Erneut verarbeiten (Qdrant-Daten löschen + neu prozessieren)"
+    },
+    "sort": {
+      "asc": "Aufsteigend",
+      "desc": "Absteigend"
+    },
+    "pageSize": {
+      "label": "Pro Seite",
+      "all": "Alle"
+    },
+    "retry": "Erneut versuchen",
+    "detail": {
+      "expand": "Aufklappen",
+      "collapse": "Zuklappen",
+      "loading": "Lädt…",
+      "error": "Datei-Details konnten nicht geladen werden.",
+      "notFound": "Datei nicht gefunden.",
+      "chunkCount": "Chunks",
+      "imageCount": "Bilder",
+      "mtime": "Geändert",
+      "ctime": "Erstellt (Datei)",
+      "processedAt": "Verarbeitet",
+      "startedAt": "Gestartet",
+      "finishedAt": "Fertig",
+      "createdAt": "Eintrag erstellt",
+      "updatedAt": "Eintrag aktualisiert"
     },
     "event": {
       "create": "Erstellt",
       "modify": "Geändert",
-      "delete": "Gelöscht"
+      "delete": "Gelöscht",
+      "null": "Keines"
     },
     "status": {
       "pending": "Ausstehend",
@@ -153,6 +182,19 @@
     "empty": {
       "queue": "Keine Jobs in der Queue.",
       "files": "Noch keine Dateien verarbeitet."
+    },
+    "filter": {
+      "q": "Stichwort",
+      "qPlaceholder": "Pfad durchsuchen…",
+      "clear": "Löschen",
+      "reset": "Filter zurücksetzen",
+      "event": {
+        "all": "Alle"
+      },
+      "status": {
+        "orderHint": "Priorität {{order}}",
+        "toggleHint": "Status umschalten"
+      }
     }
   },
   "pages": {
@@ -244,7 +286,17 @@
       "useMarkdownImages": "Bild-Referenzen",
       "useMarkdownImagesHint": "Bild-Referenzen in Chunks einbetten.",
       "ocr": "OCR",
-      "ocrHint": "OCR für Bitmap-Inhalte (langsam, aber nötig für gescannte Dokumente)."
+      "ocrHint": "OCR für Bitmap-Inhalte (langsam, aber nötig für gescannte Dokumente).",
+      "extractImages": "Bild-Extraktion",
+      "extractImagesHint": "Bilder aus Dokumenten extrahieren und speichern (aus = keine Bild-Extraktion).",
+      "imagesScale": "Bild-Skalierung",
+      "imagesScaleHint": "Skalierung der extrahierten Bilder (1.0 = Originalgröße, 2.0 = docling-Default; kleinere Werte = kleinere Dateien).",
+      "minImageWidth": "Min. Bildbreite",
+      "minImageWidthHint": "Bilder schmaler als dieser Wert (px) werden verworfen (Icons/Rauschen).",
+      "minImageHeight": "Min. Bildhöhe",
+      "minImageHeightHint": "Bilder kürzer als dieser Wert (px) werden verworfen (Icons/Rauschen).",
+      "maxImagesPerFile": "Max. Bilder pro Datei",
+      "maxImagesPerFileHint": "Obergrenze der extrahierten Bilder pro Datei (0 = keine Grenze)."
     },
     "embeddings": {
       "title": "Embeddings",
@@ -343,7 +395,10 @@
     "fields": {
       "radiusFactor": "Eckenrundung",
       "primaryHue": "Primärfarbe",
-      "secondaryHue": "Sekundärfarbe"
+      "secondaryHue": "Sekundärfarbe",
+      "filesSortKey": "Standard-Sortierung (Dateiliste)",
+      "filesSortDir": "Standard-Sortrichtung",
+      "filesPageSize": "Standard-Seitenlänge"
     }
   },
   "about": {

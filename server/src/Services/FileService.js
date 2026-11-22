@@ -1,19 +1,39 @@
 import { join } from 'node:path';
 import { FileStore } from '../Models/FileStore.js';
+import { FileQueueStore } from '../Models/FileQueueStore.js';
 import { DummyProcessor } from './File/FileProcessor.js';
 import { DoclingProcessor } from './File/DoclingProcessor.js';
 import { FileQueue } from './File/FileQueue.js';
 import { FileWatcher } from './File/FileWatcher.js';
 import { broadcastToListeners } from '../Utils/listeners.js';
-import { matchesAny } from '../Utils/glob.js';
 import { noopLogger } from '../Utils/logger.js';
+
+/**
+ * Fester Key-Satz für den Shallow-Compare im File-Diff (rowToEntry-Shape).
+ * @type {string[]}
+ */
+const ENTRY_COMPARE_KEYS = [
+    'path', 'hash', 'size', 'mtime', 'ctime', 'status', 'lastEvent',
+    'processedAt', 'startedAt', 'finishedAt', 'deletedAt',
+    'chunkCount', 'processingDurationMs', 'imageCount', 'updatedAt'
+];
+
+/**
+ * Shallow-Compare zweier Entries über den festen Key-Satz (Feld-feld `!==`).
+ * @param {object} a
+ * @param {object} b
+ * @returns {boolean} true, wenn sich mindestens ein Feld geändert hat
+ */
+function entryChanged(a, b) {
+    return ENTRY_COMPARE_KEYS.some((k) => a[k] !== b[k]);
+}
 
 /**
  * Orchestrator für die Datei-Verwaltung.
  *
  * Verdrahtet Config + Database + FileStore + FileWatcher + FileQueue + FileProcessor
  * und bietet die gleichen Muster wie DashboardService:
- *   start(), stop(), getSnapshot(), refresh(), addListener(fn).
+ *   start(), stop(), getSnapshot(), getFreshSnapshot(), refresh(), addListener(fn).
  *
  * - Broadcast-Debounce ~100 ms (chokidar feuert bei Copy/Extract viele Events).
  * - Processing-Events (start/done/error/retry) in das bestehende Log-System
@@ -32,15 +52,17 @@ class FileService {
      * @param {Logger} [params.logger]
      * @param {Database} params.database - zentrale Database-Instanz (Pool-Eigentümer, wird von `index.js` durchgereicht)
      * @param {FileStore} [params.store] - injizierbar für Tests
+     * @param {FileQueueStore} [params.queueStore] - injizierbar für Tests
      * @param {object} [params.processor] - Strategie: `{ async process(job, signal) → result }`
      * @param {FileQueue} [params.queue] - injizierbar für Tests
      * @param {FileWatcher} [params.watcher] - injizierbar für Tests
      * @param {(config: object) => FileWatcher} [params.watcherFactory] - injizierbar für Tests
      * @param {object} [params.qdrant] - QdrantService (von Router via search; nur für DoclingProcessor)
      * @param {object} [params.embeddings] - EmbeddingsService (von Router via search; nur für DoclingProcessor)
+     * @param {object} [params.images] - ImageStore (optional; Bild-Liste/-Auflösung + DoclingProcessor)
      * @param {number} [params.broadcastDebounceMs=100] - Broadcast-Debounce
      */
-    constructor({ config, logger, database, store, processor, queue, watcher, watcherFactory, qdrant, embeddings, broadcastDebounceMs = 100 } = {}) {
+    constructor({ config, logger, database, store, queueStore, processor, queue, watcher, watcherFactory, qdrant, embeddings, images, broadcastDebounceMs = 100 } = {}) {
         if (!config || !config.storage) {
             throw new Error('FileService requires a config with a storage group');
         }
@@ -57,8 +79,11 @@ class FileService {
         }
         this.database = database;
         this.store = store || new FileStore({ db: this.database, logger: this.logger });
+        // Persistiert die In-Memory-Queue (FileQueue) in der DB (Tabelle `file_queue`).
+        this.queueStore = queueStore || new FileQueueStore({ db: this.database, logger: this.logger });
         this.qdrant = qdrant;
         this.embeddings = embeddings;
+        this.images = images;
         this.processor = processor || this.createProcessor();
         this.queue = queue || new FileQueue({ config, processor: this.processor, logger: this.logger });
 
@@ -72,6 +97,7 @@ class FileService {
 
         this.listeners = new Set(); // (payload: string) => void
         this.lastSnapshot = null;
+        this._lastFilesMap = new Map(); // path → entry (letzte Broadcast-Runde, für den Diff)
         this._queueHandler = null;
         this._progressHandler = null;
         this._configHandler = null;
@@ -91,6 +117,9 @@ class FileService {
         this._storeReconnectTimer = null;
         this._storeConnecting = false;
         this._storeStopped = false;
+        // Sync-Lock: serialisiert die Queue-DB-Syncs (verhindert Deadlocks bei
+        // konkurrierenden Transaktionen).
+        this._syncLock = Promise.resolve();
     }
 
     /**
@@ -115,6 +144,7 @@ class FileService {
             store: this.store,
             embeddings: this.embeddings,
             qdrant: this.qdrant,
+            images: this.images,
             logger: this.logger
         });
     }
@@ -196,6 +226,11 @@ class FileService {
                 this._storeGaveUp = false;
                 this.logger.log(this.label, `DB verbunden (Versuch ${this._storeAttempts})`);
                 try {
+                    await this._syncQueueToDb();
+                } catch (err) {
+                    this.logger.error(this.label, `queue sync after DB-connect failed: ${err.message}`);
+                }
+                try {
                     await this.refresh();
                 } catch (err) {
                     this.logger.error(this.label, `refresh after DB-connect failed: ${err.message}`);
@@ -258,22 +293,33 @@ class FileService {
     }
 
     /**
-     * Baut den vollständigen Snapshot.
+     * Baut den Snapshot (slim: KEINE files-Liste).
+     * `stats.files` = Anzahl der (gefilterten) Dateien via SQL COUNT
+     * (Whitelist-Filter ist SQL-seitig in `countFiltered`).
+     * Die File-Liste kommt per `GET /api/files/list`; der WS sendet nur
+     * Single-File-Events (`file`/`file:removed`) + diesen slim Snapshot.
      * @returns {Promise<object>}
      */
     async buildSnapshot() {
         const st = this.config.storage;
         const stats = this.queue.stats();
-        let files = [];
-        try {
-            const all = await this.store.list();
-            // Whitelist-Filter: nur Files, die min. ein Pattern erfüllen, werden
-            // angezeigt (leere Whitelist = kein Filter). Wirkt auch auf bereits
-            // verarbeitete Files (z. B. nach Whitelist-Änderung in den Settings).
-            files = all.filter((f) => matchesAny(f?.path, st.whitelist));
-        } catch (err) {
-            // DB down → Snapshot trotzdem verfügbar (`store.connected = false`).
-            this.logger.error(this.label, `list failed: ${err.message}`);
+        // DB down → 0 (Snapshot bleibt verfügbar, `store.connected = false`).
+        let filesCount = 0;
+        if (this._storeConnected) {
+            try {
+                filesCount = await this.store.countFiltered(st.whitelist);
+            } catch (err) {
+                this.logger.error(this.label, `count failed: ${err.message}`);
+            }
+        }
+        // Queue aus der DB-Tabelle `file_queue` laden (nicht aus der In-Memory-Queue).
+        let queue = [];
+        if (this._storeConnected && this.queueStore) {
+            try {
+                queue = await this.queueStore.list();
+            } catch (err) {
+                this.logger.error(this.label, `queue list failed: ${err.message}`);
+            }
         }
         const snap = {
             ts: new Date().toISOString(),
@@ -292,13 +338,44 @@ class FileService {
                 done: stats.done,
                 error: stats.error,
                 cancelled: stats.cancelled,
-                files: files.length
+                files: filesCount
             },
-            queue: this.queue.listPrioritized(200),
-            files
+            queue
+            // KEIN files[] (Liste per Request; WS nur Single-File-Events)
         };
         this.lastSnapshot = snap;
         return snap;
+    }
+
+    /**
+     * Diff der (gefilterten) File-Liste gegen die letzte Broadcast-Runde:
+     * - added   = Pfade, die neu in der Liste sind
+     * - changed = Pfade, die sich in mindestens einem Entry-Feld geändert haben
+     *             (Shallow-Compare über den festen rowToEntry-Key-Satz)
+     * - removed = Pfade, die nicht mehr in der Liste sind
+     * Aktualisiert `this._lastFilesMap` (path → entry der aktuellen Runde).
+     * @returns {Promise<{added: object[], changed: object[], removed: string[]}>}
+     */
+    async _collectFileChanges() {
+        const current = await this.store.listFiltered(this.config.storage.whitelist);
+        const prev = this._lastFilesMap;
+        const currentPaths = new Set(current.map((e) => e.path));
+        const added = [];
+        const changed = [];
+        for (const entry of current) {
+            const old = prev.get(entry.path);
+            if (!old) {
+                added.push(entry);
+            } else if (entryChanged(old, entry)) {
+                changed.push(entry);
+            }
+        }
+        const removed = [];
+        for (const path of prev.keys()) {
+            if (!currentPaths.has(path)) removed.push(path);
+        }
+        this._lastFilesMap = new Map(current.map((e) => [e.path, e]));
+        return { added, changed, removed };
     }
 
     /**
@@ -313,6 +390,7 @@ class FileService {
 
     /**
      * Debounced Broadcast (~100 ms): mehrere Changes → ein Broadcast.
+     * Reihenfolge pro Runde: `file`* → `file:removed`* → `update` (slim Snapshot).
      */
     scheduleBroadcast() {
         if (this._broadcastTimer) clearTimeout(this._broadcastTimer);
@@ -321,6 +399,8 @@ class FileService {
             try {
                 const snap = await this.buildSnapshot();
                 this.lastSnapshot = snap;
+                const changes = await this._collectFileChanges();
+                this.broadcastFileChanges(changes);
                 this.broadcast(snap);
             } catch (err) {
                 this.logger.error(this.label, `broadcast failed: ${err.message}`);
@@ -334,7 +414,28 @@ class FileService {
      * @param {object} snap
      */
     broadcast(snap) {
-        const payload = JSON.stringify({ type: 'update', data: snap });
+        this._sendRaw(JSON.stringify({ type: 'update', data: snap }));
+    }
+
+    /**
+     * Single-File-Events an alle Listener: pro added/changed Entry
+     * `{ type: 'file', data: entry }`, pro removed Pfad `{ type: 'file:removed', path }`.
+     * @param {{added: object[], changed: object[], removed: string[]}} changes
+     */
+    broadcastFileChanges({ added, changed, removed }) {
+        for (const entry of [...added, ...changed]) {
+            this._sendRaw(JSON.stringify({ type: 'file', data: entry }));
+        }
+        for (const path of removed) {
+            this._sendRaw(JSON.stringify({ type: 'file:removed', path }));
+        }
+    }
+
+    /**
+     * Rohes Payload an alle Listener senden (Fehler pro Listener isoliert).
+     * @param {string} payload
+     */
+    _sendRaw(payload) {
         broadcastToListeners(this.listeners, payload, { logger: this.logger, label: this.label });
     }
 
@@ -357,6 +458,28 @@ class FileService {
     }
 
     /**
+     * Frischer Snapshot für neue WS-Clients (Betreten des /files-Bereichs):
+     * baut den Snapshot IMMER neu aus der DB (stats.files via COUNT,
+     * Queue via queueStore.list()) statt den gecachten lastSnapshot zu liefern.
+     * @returns {Promise<object>}
+     */
+    async getFreshSnapshot() {
+        const snap = await this.buildSnapshot();
+        this.lastSnapshot = snap;
+        return snap;
+    }
+
+    /**
+     * Paginierte + sortierte File-Liste (dünne Delegation an FileStore).
+     * Whitelist kommt aus der Config (SQL-seitiger Filter in `listPage`).
+     * @param {{page?: number, pageSize?: number, sort?: string, dir?: string}} params
+     * @returns {Promise<{items: object[], total: number, page: number, pageSize: number, sort: string, dir: string}>}
+     */
+    async listPage(params) {
+        return this.store.listPage({ ...params, whitelist: this.config.storage.whitelist });
+    }
+
+    /**
      * Listener abonnieren. Gibt eine Unsubscribe-Funktion zurück.
      * @param {(payload: string) => void} fn
      * @returns {() => void}
@@ -367,30 +490,93 @@ class FileService {
     }
 
     /**
-     * Pause: delegiert an Queue, danach refresh().
+     * Pause: delegiert an Queue, Queue in der DB synchronisieren, danach refresh().
      * @returns {Promise<void>}
      */
     async pause() {
         this.queue.pause();
+        await this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
         await this.refresh();
     }
 
     /**
-     * Resume: delegiert an Queue, danach refresh().
+     * Resume: delegiert an Queue, Queue in der DB synchronisieren, danach refresh().
      * @returns {Promise<void>}
      */
     async resume() {
         this.queue.resume();
+        await this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
         await this.refresh();
     }
 
     /**
-     * Abort: delegiert an Queue, danach refresh().
+     * Liste der Bilder einer Datei (dünne Delegation an ImageStore).
+     * Ohne injizierten ImageStore: leere Liste (REST bleibt funktional).
+     * @param {string} path - relativer Dateipfad
+     * @returns {Promise<object[]>}
+     */
+    async listImages(path) {
+        return this.images ? this.images.list(path) : [];
+    }
+
+    /**
+     * Bild per Hash auflösen (dünne Delegation an ImageStore).
+     * Ohne injizierten ImageStore: null (REST bleibt funktional).
+     * @param {string} hash - 64-stelliger Hex-Hash
+     * @returns {Promise<object|null>}
+     */
+    async resolveImageByHash(hash) {
+        return this.images ? this.images.resolveByHash(hash) : null;
+    }
+
+    /**
+     * Detail-Daten einer Datei (On-Demand, neuer Endpunkt): Snapshot-Shape +
+     * `createdAt`. Lädt die Zeile frisch aus der DB (nicht aus dem Snapshot-Cache).
+     * @param {string} path - relativer Dateipfad
+     * @returns {Promise<object>} der Detail-Eintrag
+     * @throws {Error} `code: 'missing_path'` (leerer Pfad) oder
+     *   `code: 'file_not_found'` (keine Zeile für den Pfad)
+     */
+    async getFileDetail(path) {
+        const p = String(path || '').trim();
+        if (!p) {
+            throw Object.assign(new Error('path required'), { code: 'missing_path' });
+        }
+        const detail = await this.store.getDetail(p);
+        if (!detail) {
+            throw Object.assign(new Error('File not found'), { code: 'file_not_found' });
+        }
+        return detail;
+    }
+
+    /**
+     * Abort: delegiert an Queue, Queue in der DB synchronisieren, danach refresh().
      * @returns {Promise<void>}
      */
     async abort() {
         this.queue.abort();
+        await this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
         await this.refresh();
+    }
+
+    /**
+     * Setzt alle error-Jobs zurück auf pending. Delegiert an Queue, Queue in der
+     * DB synchronisieren, danach refresh().
+     * @returns {Promise<number>} Anzahl der zurückgesetzten Jobs
+     */
+    async retryErrored() {
+        const count = this.queue.retryErrored();
+        await this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
+        await this.refresh();
+        return count;
     }
 
     /**
@@ -400,6 +586,31 @@ class FileService {
      */
     async removeJob(id) {
         const job = this.queue.remove(id);
+        await this.refresh();
+        return job;
+    }
+
+    /**
+     * Requeue: Datei erneut in die Queue (force=true → Processor verarbeitet
+     * neu, auch wenn sie bereits `done` ist; Qdrant-Daten werden vor dem
+     * Upsert via deleteBySource entfernt).
+     * @param {string} path - relativer Dateipfad
+     * @returns {Promise<object>} der neue Job
+     * @throws {Error} `code: 'missing_path'` (leerer Pfad) oder
+     *   `code: 'job_processing'` (Datei wird gerade verarbeitet)
+     */
+    async requeueFile(path) {
+        const p = String(path || '').trim();
+        if (!p) {
+            throw Object.assign(new Error('path required'), { code: 'missing_path' });
+        }
+        const job = this.queue.enqueue(p, 'modify', { force: true });
+        if (!job) {
+            throw Object.assign(new Error('File is currently being processed'), { code: 'job_processing' });
+        }
+        await this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
         await this.refresh();
         return job;
     }
@@ -497,7 +708,7 @@ class FileService {
 
     /**
      * Behandelt ein Queue-Change-Event: Processing-Events in das Log-System
-     * + debounced Broadcast.
+     * + Queue in der DB synchronisieren + debounced Broadcast.
      * @param {string} type
      * @param {object} job
      */
@@ -511,10 +722,68 @@ class FileService {
                 error: job.error || undefined
             });
         }
+        // Queue in der DB synchronisieren (fire-and-forget mit Catch).
+        this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
         // Event-Handler (Emitter-Kontext) → refresh() fire-and-forget mit Catch.
         this.refresh().catch((err) => {
             this.logger.error(this.label, `refresh failed: ${err.message}`);
         });
+    }
+
+    /**
+     * Synchronisiert die In-Memory-Queue in die DB (Tabelle `file_queue`).
+     * - Alle Jobs (pending/processing/error/done/cancelled) werden upsertet.
+     * - Status-Mapping: cancelled → aborted, pending + paused → paused.
+     * - Position: 1-basiert, Enqueue-Reihenfolge unter den aktiven Jobs.
+     * - Verknüpfung: `file_id` → `files.id`. Vor dem Sync wird sichergestellt,
+     *   dass für jeden Job-Pfad eine `files`-Zeile existiert (ensureIds).
+     * @returns {Promise<void>}
+     */
+    async _syncQueueToDb() {
+        if (!this._storeConnected) return; // DB down → kein Sync (kein Crash)
+        // Lock: serialisiert die Syncs (verhindert Deadlocks bei konkurrierenden Transaktionen).
+        const run = this._syncLock.then(async () => {
+            const allJobs = this.queue.list();
+            // done-Jobs aus der DB entfernen (nicht mehr in der Liste/DB behalten).
+            const activeJobs = allJobs.filter((job) => job.status !== 'done');
+            // files-Zeilen sicherstellen + IDs holen (relPath → files.id).
+            const paths = activeJobs.map((job) => job.path);
+            const idMap = typeof this.store.ensureIds === 'function'
+                ? await this.store.ensureIds(paths)
+                : {};
+            const jobs = activeJobs.map((job) => ({
+                id: job.id,
+                fileId: idMap[job.path] ?? null,
+                event: job.event,
+                status: this._mapQueueStatus(job),
+                position: this.queue.positionOf(job.id),
+                retries: job.retries,
+                error: job.error,
+                enqueuedAt: job.enqueuedAt,
+                startedAt: job.startedAt,
+                finishedAt: job.finishedAt
+            }));
+            await this.queueStore.sync(jobs);
+        });
+        // Lock-Kette fortschreiben (auch bei Fehler → nächster Sync kann laufen).
+        this._syncLock = run.catch(() => {});
+        return run;
+    }
+
+    /**
+     * Mappt den In-Memory-Status auf den DB-Status.
+     * - cancelled → aborted
+     * - pending + Queue pausiert → paused
+     * - sonst: pending | processing | error
+     * @param {object} job
+     * @returns {string}
+     */
+    _mapQueueStatus(job) {
+        if (job.status === 'cancelled') return 'aborted';
+        if (job.status === 'pending' && this.queue.paused) return 'paused';
+        return job.status;
     }
 }
 

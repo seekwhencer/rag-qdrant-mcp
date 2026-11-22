@@ -59,6 +59,49 @@ export default function UiSettings() {
                 previewStyle={{ borderRadius: radiusForFactor(appSettings.radiusFactor) }}
               />
             </div>
+            <div className="settings__field">
+              <label htmlFor="ui-files-sort-key">{t('settings.fields.filesSortKey')}</label>
+              <select
+                id="ui-files-sort-key"
+                className="select"
+                value={appSettings.filesSortKey}
+                onChange={(e) => setAppSettings({ filesSortKey: e.target.value })}
+              >
+                <option value="path">{t('files.files.path')}</option>
+                <option value="size">{t('files.files.size')}</option>
+                <option value="duration">{t('files.files.duration')}</option>
+                <option value="finishedAt">{t('files.files.finishedAt')}</option>
+                <option value="status">{t('files.files.status')}</option>
+                <option value="lastEvent">{t('files.files.lastEvent')}</option>
+              </select>
+            </div>
+            <div className="settings__field">
+              <label htmlFor="ui-files-sort-dir">{t('settings.fields.filesSortDir')}</label>
+              <select
+                id="ui-files-sort-dir"
+                className="select"
+                value={appSettings.filesSortDir}
+                onChange={(e) => setAppSettings({ filesSortDir: e.target.value })}
+              >
+                <option value="desc">{t('files.sort.desc')}</option>
+                <option value="asc">{t('files.sort.asc')}</option>
+              </select>
+            </div>
+            <div className="settings__field">
+              <label htmlFor="ui-files-page-size">{t('settings.fields.filesPageSize')}</label>
+              <select
+                id="ui-files-page-size"
+                className="select"
+                value={appSettings.filesPageSize}
+                onChange={(e) => setAppSettings({ filesPageSize: Number(e.target.value) })}
+              >
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={0}>{t('files.pageSize.all')}</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@
 
 ## Basics:
 
+- Talk like a Caveman
 - You are a high grade professional developer and devops in
   - Javascript
   - Typescript
@@ -11,17 +12,19 @@
   - React and Libraries
   - Docker and Docker Compose
   - Linux Bash
-- Talk like a Caveman in short sentences
 
 ## Project Structure
 * `/server` - Node.js API and server logic.
 * `/frontend` - React application.
 * Do not mix dependencies between frontend and backend. Always use the correct local `package.json`.
+* `/storage` - the file storage of the pdf, md or txt files. dont touch the files inside this folder. touch files only on request. this folder is watched. when a file was created, modified or deleted: the processing will be triggered.
 
 ## Dev Architecture
 * Dev Version run on the the local machine
 * Using Docker and Docker Compose
 * Run Commands: `docker exec rag-qdrant-mcp /bin/sh -c "<escaped command>"`
+* The Server is runninghere: http://localhost:4000
+* If a file was modified, created or deleted, the Frontend is refreshing itself and the server will be restarted.
 
 ### Server (/server)
 * **Install:** `npm install`

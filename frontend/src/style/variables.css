@@ -58,6 +58,7 @@
   --font-mono: "Jetbrains Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, monospace;
 
   /* Type scale (rem, 16px base) */
+  --fs-3xs: 0.5rem;
   --fs-2xs: 0.625rem;
   --fs-xs: 0.75rem;
   --fs-sm: 0.875rem;

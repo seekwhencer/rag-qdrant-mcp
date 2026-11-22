@@ -77,20 +77,27 @@ describe('migrate()', () => {
 
     it('is idempotent: running twice applies the migration only once', async () => {
         const { pool, conn } = makeFakePool();
-        await migrate(pool); // 1. Lauf: 001_init.sql anwenden
-        await migrate(pool); // 2. Lauf: 001_init.sql bereits in schema_migrations → skip
+        await migrate(pool); // 1. Lauf: 001_init.sql + 002_processing_times.sql + 003_drop_meta.sql anwenden
+        await migrate(pool); // 2. Lauf: alle bereits in schema_migrations → skip
 
         const ddlCalls = conn.query.mock.calls.filter(([sql]) => sql.includes('CREATE TABLE IF NOT EXISTS files'));
         expect(ddlCalls).toHaveLength(1);
 
         const insertCalls = conn.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO schema_migrations'));
-        expect(insertCalls).toHaveLength(1);
+        expect(insertCalls).toHaveLength(8); // 001_init.sql + 002_processing_times.sql + 003_drop_meta.sql + 004_file_queue.sql + 005_file_queue_file_id.sql + 006_file_images.sql + 007_file_images_file_id.sql + 008_files_hash.sql
 
-        // 2. Lauf: keine Transaktion für die Migration
-        expect(conn.beginTransaction).toHaveBeenCalledTimes(1);
-        expect(conn.commit).toHaveBeenCalledTimes(1);
+        // 2. Lauf: keine Transaktion für die Migrationen
+        expect(conn.beginTransaction).toHaveBeenCalledTimes(8);
+        expect(conn.commit).toHaveBeenCalledTimes(8);
         expect(conn.rollback).not.toHaveBeenCalled();
         expect(pool.applied).toContain('001_init.sql');
+        expect(pool.applied).toContain('002_processing_times.sql');
+        expect(pool.applied).toContain('003_drop_meta.sql');
+        expect(pool.applied).toContain('004_file_queue.sql');
+        expect(pool.applied).toContain('005_file_queue_file_id.sql');
+        expect(pool.applied).toContain('006_file_images.sql');
+        expect(pool.applied).toContain('007_file_images_file_id.sql');
+        expect(pool.applied).toContain('008_files_hash.sql');
     });
 
     it('applies migrations in lexicographic order (= version order)', async () => {
@@ -122,11 +129,18 @@ describe('migrate()', () => {
         expect(insertCall[0]).toContain('INSERT INTO schema_migrations (version) VALUES (?)');
         expect(insertCall[1]).toEqual(['001_init.sql']);
         expect(pool.applied).toContain('001_init.sql');
+        expect(pool.applied).toContain('002_processing_times.sql');
+        expect(pool.applied).toContain('003_drop_meta.sql');
+        expect(pool.applied).toContain('004_file_queue.sql');
+        expect(pool.applied).toContain('005_file_queue_file_id.sql');
+        expect(pool.applied).toContain('006_file_images.sql');
+        expect(pool.applied).toContain('007_file_images_file_id.sql');
+        expect(pool.applied).toContain('008_files_hash.sql');
 
-        // Transaktionsfluss: begin → DDL → INSERT → commit → release
-        expect(conn.beginTransaction).toHaveBeenCalledTimes(1);
-        expect(conn.commit).toHaveBeenCalledTimes(1);
-        expect(conn.release).toHaveBeenCalledTimes(1);
+        // Transaktionsfluss: begin → DDL → INSERT → commit → release (pro Migration)
+        expect(conn.beginTransaction).toHaveBeenCalledTimes(8);
+        expect(conn.commit).toHaveBeenCalledTimes(8);
+        expect(conn.release).toHaveBeenCalledTimes(8);
     });
 
     it('skips already-applied migrations and applies only the new one', async () => {

@@ -122,6 +122,15 @@ const DOCLING_PARAMS = {
     useMarkdownTables: { env: 'DOCLING_USE_MARKDOWN_TABLES', type: 'boolean', default: true },
     useMarkdownImages: { env: 'DOCLING_USE_MARKDOWN_IMAGES', type: 'boolean', default: false },
     ocr: { env: 'DOCLING_OCR', type: 'boolean', default: true },
+    // Bild-Extraktion: an/aus (aus = Verhalten wie heute, include_converted_doc wird nicht gesendet).
+    extractImages: { env: 'DOCLING_EXTRACT_IMAGES', type: 'boolean', default: true },
+    // Skalierung der extrahierten Bilder (docling-Default 2.0 = zu groß für VUI-2-MB-Limit).
+    imagesScale: { env: 'DOCLING_IMAGES_SCALE', type: 'number', default: 1.0 },
+    // Bilder schmaler/kürzer als das werden verworfen (Icons/Rauschen).
+    minImageWidth: { env: 'DOCLING_MIN_IMAGE_WIDTH', type: 'integer', default: 100 },
+    minImageHeight: { env: 'DOCLING_MIN_IMAGE_HEIGHT', type: 'integer', default: 100 },
+    // Cap pro Datei (0 = kein Cap).
+    maxImagesPerFile: { env: 'DOCLING_MAX_IMAGES_PER_FILE', type: 'integer', default: 50 },
 };
 
 /**
@@ -443,6 +452,16 @@ class Config extends EventEmitter {
             errors.push('docling.useMarkdownImages muss ein Boolean sein');
         if (typeof dl.ocr !== 'boolean')
             errors.push('docling.ocr muss ein Boolean sein');
+        if (typeof dl.extractImages !== 'boolean')
+            errors.push('docling.extractImages muss ein Boolean sein');
+        if (typeof dl.imagesScale !== 'number' || dl.imagesScale <= 0)
+            errors.push('docling.imagesScale muss eine Zahl > 0 sein');
+        if (!Number.isInteger(dl.minImageWidth) || dl.minImageWidth < 0)
+            errors.push('docling.minImageWidth muss eine Ganzzahl >= 0 sein');
+        if (!Number.isInteger(dl.minImageHeight) || dl.minImageHeight < 0)
+            errors.push('docling.minImageHeight muss eine Ganzzahl >= 0 sein');
+        if (!Number.isInteger(dl.maxImagesPerFile) || dl.maxImagesPerFile < 0)
+            errors.push('docling.maxImagesPerFile muss eine Ganzzahl >= 0 sein');
 
         const se = s.search || {};
         if (typeof se.rerankEnabled !== 'boolean')

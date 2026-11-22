@@ -724,7 +724,12 @@ describe('Config docling group', () => {
                 maxTokens: 512,
                 useMarkdownTables: true,
                 useMarkdownImages: false,
-                ocr: true
+                ocr: true,
+                extractImages: true,
+                imagesScale: 1.0,
+                minImageWidth: 100,
+                minImageHeight: 100,
+                maxImagesPerFile: 50
             });
         } finally {
             rmSync(dir, { recursive: true, force: true });
@@ -905,6 +910,58 @@ describe('Config docling group', () => {
             .some((e) => e.includes('docling.useMarkdownImages'))).toBe(true);
         expect(config.validateSettings({ ...base, docling: { ...base.docling, ocr: 'true' } })
             .some((e) => e.includes('docling.ocr'))).toBe(true);
+    });
+
+    it('uses docling image-extraction defaults', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.docling.extractImages).toBe(true);
+        expect(config.docling.imagesScale).toBe(1.0);
+        expect(config.docling.minImageWidth).toBe(100);
+        expect(config.docling.minImageHeight).toBe(100);
+        expect(config.docling.maxImagesPerFile).toBe(50);
+    });
+
+    it('lets env vars override the docling image-extraction fields and locks them in the UI', () => {
+        const config = new Config({
+            CONFIG_PATH: missingPath(),
+            DOCLING_EXTRACT_IMAGES: 'false',
+            DOCLING_IMAGES_SCALE: '2.5',
+            DOCLING_MIN_IMAGE_WIDTH: '200',
+            DOCLING_MIN_IMAGE_HEIGHT: '150',
+            DOCLING_MAX_IMAGES_PER_FILE: '0'
+        });
+        expect(config.docling.extractImages).toBe(false);
+        expect(config.docling.imagesScale).toBe(2.5);
+        expect(config.docling.minImageWidth).toBe(200);
+        expect(config.docling.minImageHeight).toBe(150);
+        expect(config.docling.maxImagesPerFile).toBe(0);
+        expect(config.getSettings().envLocked.docling.extractImages).toBe('DOCLING_EXTRACT_IMAGES');
+        expect(config.getSettings().envLocked.docling.imagesScale).toBe('DOCLING_IMAGES_SCALE');
+        expect(config.getSettings().envLocked.docling.minImageWidth).toBe('DOCLING_MIN_IMAGE_WIDTH');
+        expect(config.getSettings().envLocked.docling.minImageHeight).toBe('DOCLING_MIN_IMAGE_HEIGHT');
+        expect(config.getSettings().envLocked.docling.maxImagesPerFile).toBe('DOCLING_MAX_IMAGES_PER_FILE');
+    });
+
+    it('validateSettings accepts the docling image-extraction defaults and maxImagesPerFile 0', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings(base)).toEqual([]);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, maxImagesPerFile: 0 } })).toEqual([]);
+    });
+
+    it('validateSettings rejects invalid docling image-extraction values', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, extractImages: 'yes' } })
+            .some((e) => e.includes('docling.extractImages'))).toBe(true);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, imagesScale: 0 } })
+            .some((e) => e.includes('docling.imagesScale'))).toBe(true);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, minImageWidth: -1 } })
+            .some((e) => e.includes('docling.minImageWidth'))).toBe(true);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, minImageHeight: -1 } })
+            .some((e) => e.includes('docling.minImageHeight'))).toBe(true);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, maxImagesPerFile: -1 } })
+            .some((e) => e.includes('docling.maxImagesPerFile'))).toBe(true);
     });
 });
 

@@ -60,6 +60,31 @@ function makeJob(path, event) {
     return { id: `job-${path}-${event}`, path, event, status: 'processing' };
 }
 
+/** 1x1-Pixel-PNG als Base64 (kleiner gültiger Payload für Data-URIs). */
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+/** Fake-ImageStore (save/deleteByFile als Spies). */
+function makeFakeImages() {
+    return {
+        save: vi.fn().mockResolvedValue(undefined),
+        deleteByFile: vi.fn().mockResolvedValue(undefined)
+    };
+}
+
+/** Gültiges Picture-Objekt (Data-URI, prov, captions, size). */
+function makePicture({ page = 1, captions = [], width = 200, height = 150, mime = 'image/png' } = {}) {
+    return {
+        label: 'picture',
+        prov: [{ page_no: page, bbox: { l: 1, t: 1, r: 2, b: 2 } }],
+        captions,
+        image: {
+            mimetype: mime,
+            size: { width, height },
+            uri: `data:${mime};base64,${PNG_B64}`
+        }
+    };
+}
+
 beforeEach(() => {
     axiosMock.post.mockReset();
 });
@@ -120,6 +145,51 @@ describe('DoclingProcessor', () => {
         expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
         expect(qdrant.deleteBySource).toHaveBeenCalledWith('a.pdf');
         expect(qdrant.deleteBySource.mock.invocationCallOrder[0]).toBeLessThan(qdrant.upsert.mock.invocationCallOrder[0]);
+    });
+
+    it('force: bereits done + mtime unverändert → NEU verarbeiten (kein Skip, deleteBySource + upsert)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        const abs = join(dir, 'a.pdf');
+        writeFileSync(abs, 'pdf-content');
+        const stats = await import('node:fs/promises').then((m) => m.stat(abs));
+
+        // Store: bereits `done` mit identischer mtime → ohne force würde es skippen.
+        await store.upsert('a.pdf', {
+            size: stats.size,
+            mtime: stats.mtime.toISOString(),
+            status: 'done',
+            lastEvent: 'create'
+        });
+        axiosMock.post.mockResolvedValue({ data: { chunks: [{ text: 'chunk1' }] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const result = await processor.process({ ...makeJob('a.pdf', 'modify'), force: true });
+
+        expect(result.status).toBe('done');
+        expect(axiosMock.post).toHaveBeenCalledTimes(1);
+        expect(qdrant.deleteBySource).toHaveBeenCalledWith('a.pdf');
+        expect(qdrant.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('ohne force: bereits done + mtime unverändert → skipped (kein docling-Call)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        const abs = join(dir, 'a.pdf');
+        writeFileSync(abs, 'pdf-content');
+        const stats = await import('node:fs/promises').then((m) => m.stat(abs));
+
+        await store.upsert('a.pdf', {
+            size: stats.size,
+            mtime: stats.mtime.toISOString(),
+            status: 'done',
+            lastEvent: 'create'
+        });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const result = await processor.process(makeJob('a.pdf', 'modify'));
+
+        expect(result.status).toBe('skipped');
+        expect(axiosMock.post).not.toHaveBeenCalled();
+        expect(qdrant.upsert).not.toHaveBeenCalled();
     });
 
     it('delete: Chunks entfernen + Tombstone', async () => {
@@ -207,5 +277,183 @@ describe('DoclingProcessor', () => {
         expect(qdrant.upsert).not.toHaveBeenCalled();
         const entry = await store.get('empty.pdf');
         expect(entry.chunkCount).toBe(0);
+    });
+
+    it('chunk(): sendet die 4 Bild-Felder (extractImages !== false)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await processor.chunk(makeJob('a.pdf', 'create'));
+
+        const form = axiosMock.post.mock.calls[0][1];
+        const entries = Object.fromEntries(form.entries());
+        expect(entries.include_converted_doc).toBe('true');
+        expect(entries.convert_image_export_mode).toBe('embedded');
+        expect(entries.convert_include_images).toBe('true');
+        expect(entries.convert_images_scale).toBe('1');
+    });
+
+    it('chunk(): sendet konfigurierte imagesScale', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.imagesScale = 2.5;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await processor.chunk(makeJob('a.pdf', 'create'));
+
+        const form = axiosMock.post.mock.calls[0][1];
+        const entries = Object.fromEntries(form.entries());
+        expect(entries.convert_images_scale).toBe('2.5');
+    });
+
+    it('chunk(): extractImages=false → keine der 4 Bild-Felder (Backward-Compat)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.extractImages = false;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await processor.chunk(makeJob('a.pdf', 'create'));
+
+        const form = axiosMock.post.mock.calls[0][1];
+        const entries = Object.fromEntries(form.entries());
+        expect(entries.include_converted_doc).toBeUndefined();
+        expect(entries.convert_image_export_mode).toBeUndefined();
+        expect(entries.convert_include_images).toBeUndefined();
+        expect(entries.convert_images_scale).toBeUndefined();
+    });
+
+    it('processUpsert: Bilder extrahieren + speichern (imageCount im Store)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: {
+            chunks: [{ text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] }],
+            documents: [{ content: { json_content: { pictures: [
+                makePicture({ page: 1, captions: ['Abb. 1'], width: 200, height: 150 }),
+                makePicture({ page: 2, captions: [{ text: 'Abb. 2' }], width: 300, height: 200 })
+            ] } } }]
+        } });
+
+        const images = makeFakeImages();
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images });
+        const result = await processor.process(makeJob('a.pdf', 'create'));
+
+        expect(result.status).toBe('done');
+        expect(images.save).toHaveBeenCalledTimes(1);
+        expect(images.save).toHaveBeenCalledWith('a.pdf', [
+            { name: 'image_1.png', mimeType: 'image/png', data: PNG_B64, page: 1, caption: 'Abb. 1', width: 200, height: 150 },
+            { name: 'image_2.png', mimeType: 'image/png', data: PNG_B64, page: 2, caption: 'Abb. 2', width: 300, height: 200 }
+        ]);
+        const entry = await store.get('a.pdf');
+        expect(entry.imageCount).toBe(2);
+    });
+
+    it('processUpsert: 0 Bilder (zu klein) → save NICHT, imageCount 0, done', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: {
+            chunks: [{ text: 'chunk1' }],
+            documents: [{ content: { json_content: { pictures: [makePicture({ width: 50, height: 50 })] } } }]
+        } });
+
+        const images = makeFakeImages();
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images });
+        const result = await processor.process(makeJob('a.pdf', 'create'));
+
+        expect(result.status).toBe('done');
+        expect(images.save).not.toHaveBeenCalled();
+        const entry = await store.get('a.pdf');
+        expect(entry.imageCount).toBe(0);
+    });
+
+    it('processUpsert: document=null → Chunks trotzdem upsertet, imageCount 0', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [{ text: 'chunk1' }] } });
+
+        const images = makeFakeImages();
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images });
+        const result = await processor.process(makeJob('a.pdf', 'create'));
+
+        expect(result.status).toBe('done');
+        expect(embeddings.embed).toHaveBeenCalledTimes(1);
+        expect(qdrant.upsert).toHaveBeenCalledTimes(1);
+        expect(images.save).not.toHaveBeenCalled();
+        const entry = await store.get('a.pdf');
+        expect(entry.imageCount).toBe(0);
+    });
+
+    it('processUpsert: images.save wirft → process() rejectet (Qdrant nicht angefasst)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: {
+            chunks: [{ text: 'chunk1' }],
+            documents: [{ content: { json_content: { pictures: [makePicture()] } } }]
+        } });
+
+        const images = makeFakeImages();
+        images.save.mockRejectedValue(new Error('disk full'));
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images });
+
+        await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toThrow('disk full');
+        expect(qdrant.upsert).not.toHaveBeenCalled();
+        expect(await store.get('a.pdf')).toBeNull();
+    });
+
+    it('processDelete: images.deleteByFile wird aufgerufen (vor dem Tombstone)', async () => {
+        const { config, store, qdrant } = makeEnv();
+        store.upsert = vi.fn(store.upsert);
+        const images = makeFakeImages();
+        const processor = new DoclingProcessor({ config, store, embeddings: { embed: vi.fn() }, qdrant, images });
+        const result = await processor.process(makeJob('a.pdf', 'delete'));
+
+        expect(result.status).toBe('deleted');
+        expect(images.deleteByFile).toHaveBeenCalledTimes(1);
+        expect(images.deleteByFile).toHaveBeenCalledWith('a.pdf');
+        expect(images.deleteByFile.mock.invocationCallOrder[0]).toBeLessThan(store.upsert.mock.invocationCallOrder[0]);
+    });
+
+    it('extractImages: Filter (min-Größe) + Cap (maxImagesPerFile) + sequenzielle Namen', () => {
+        const { config, store, embeddings, qdrant } = makeEnv();
+        config.docling.minImageWidth = 100;
+        config.docling.minImageHeight = 100;
+        config.docling.maxImagesPerFile = 2;
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+
+        const document = { json_content: { pictures: [
+            makePicture({ width: 50, height: 50 }),
+            makePicture({ page: 1, width: 200, height: 150 }),
+            makePicture({ page: 2, width: 300, height: 200 }),
+            makePicture({ page: 3, width: 400, height: 300 })
+        ] } };
+
+        const images = processor.extractImages(document);
+        expect(images).toHaveLength(2);
+        expect(images[0].name).toBe('image_1.png');
+        expect(images[1].name).toBe('image_2.png');
+        expect(images[0].page).toBe(1);
+        expect(images[1].page).toBe(2);
+    });
+
+    it('extractImages: maxImagesPerFile=0 → kein Cap', () => {
+        const { config, store, embeddings, qdrant } = makeEnv();
+        config.docling.minImageWidth = 100;
+        config.docling.minImageHeight = 100;
+        config.docling.maxImagesPerFile = 0;
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+
+        const document = { json_content: { pictures: [
+            makePicture({ width: 50, height: 50 }),
+            makePicture({ width: 200, height: 150 }),
+            makePicture({ width: 300, height: 200 }),
+            makePicture({ width: 400, height: 300 })
+        ] } };
+
+        const images = processor.extractImages(document);
+        expect(images).toHaveLength(3);
+        expect(images.map((i) => i.name)).toEqual(['image_1.png', 'image_2.png', 'image_3.png']);
     });
 });

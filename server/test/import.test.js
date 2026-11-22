@@ -134,7 +134,7 @@ describe('importFiles()', () => {
 });
 
 describe('entryToParams()', () => {
-    it('maps known fields to columns (DATETIME → MariaDB-Format) and rest to meta-JSON', () => {
+    it('maps fields to columns (DATETIME → MariaDB-Format)', () => {
         const params = entryToParams('docs/report.pdf', {
             path: 'docs/report.pdf',
             size: 102400,
@@ -143,8 +143,11 @@ describe('entryToParams()', () => {
             status: 'done',
             lastEvent: 'create',
             processedAt: '2026-11-15T22:00:05.000Z',
+            startedAt: '2026-11-15T22:00:00.000Z',
+            finishedAt: '2026-11-15T22:00:05.000Z',
             updatedAt: '2026-11-15T22:00:05.000Z',
-            customField: 'value'
+            chunkCount: 5,
+            processingDurationMs: 1234
         });
         expect(params).toEqual([
             'docs/report.pdf',
@@ -153,9 +156,12 @@ describe('entryToParams()', () => {
             '2026-11-15 21:59:00.000',
             'done',
             'create',
-            '2026-11-15 22:00:05.000',
+            '2026-11-15 22:00:05.000', // processedAt
+            '2026-11-15 22:00:00.000', // startedAt
+            '2026-11-15 22:00:05.000', // finishedAt
             null, // deletedAt
-            JSON.stringify({ customField: 'value' })
+            5, // chunkCount
+            1234 // processingDurationMs
         ]);
     });
 
@@ -169,8 +175,11 @@ describe('entryToParams()', () => {
             'done', // status
             null, // lastEvent
             null, // processedAt
+            null, // startedAt
+            null, // finishedAt
             null, // deletedAt
-            '{}' // meta-JSON (leer)
+            null, // chunkCount
+            null // processingDurationMs
         ]);
     });
 });

@@ -58,14 +58,18 @@ class FileProcessor {
     /**
      * Setzt ein Tombstone (delete-Event / ENOENT-Race).
      * @param {object} job
+     * @param {{startedAt?: string, finishedAt?: string}} [timing] - optionale Processing-Zeiten
      * @returns {Promise<object>} der Store-Eintrag
      */
-    async markDeleted(job) {
-        return this.store.upsert(job.path, {
+    async markDeleted(job, { startedAt, finishedAt } = {}) {
+        const meta = {
             status: 'deleted',
             deletedAt: new Date().toISOString(),
             lastEvent: 'delete'
-        });
+        };
+        if (startedAt) meta.startedAt = startedAt;
+        if (finishedAt) meta.finishedAt = finishedAt;
+        return this.store.upsert(job.path, meta);
     }
 }
 
@@ -87,6 +91,7 @@ class DummyProcessor extends FileProcessor {
      * @returns {Promise<object>}
      */
     async process(job, signal, progress) {
+        const startedAt = new Date().toISOString();
         const delaySec = this.config.storage.dummyDelaySec ?? 0;
         // Dummy-Verarbeitung: die Wartezeit in Schritte zerlegen und pro Schritt
         // eine Progress-Zeile emittieren (simuliert echte Verarbeitung für den Test).
@@ -101,7 +106,7 @@ class DummyProcessor extends FileProcessor {
         }
 
         if (job.event === 'delete') {
-            const entry = await this.markDeleted(job);
+            const entry = await this.markDeleted(job, { startedAt, finishedAt: new Date().toISOString() });
             progress?.('Tombstone gesetzt');
             this.logger.log(this.label, 'Tombstone gesetzt (delete)', { path: job.path });
             return { status: 'deleted', path: job.path, event: job.event, size: null, entry };
@@ -113,7 +118,7 @@ class DummyProcessor extends FileProcessor {
         } catch (err) {
             if (err.code === 'ENOENT') {
                 // Race: File während Processing gelöscht → wie delete behandeln
-                const entry = await this.markDeleted(job);
+                const entry = await this.markDeleted(job, { startedAt, finishedAt: new Date().toISOString() });
                 progress?.('File während Processing gelöscht → Tombstone');
                 this.logger.log(this.label, 'File während Processing gelöscht (ENOENT) → Tombstone', { path: job.path });
                 return { status: 'deleted', path: job.path, event: job.event, size: null, entry };
@@ -128,7 +133,9 @@ class DummyProcessor extends FileProcessor {
                 mtime: stats.mtime.toISOString(),
                 ctime: stats.ctime.toISOString(),
                 status: 'skipped',
-                lastEvent: job.event
+                lastEvent: job.event,
+                startedAt,
+                finishedAt: new Date().toISOString()
             });
             progress?.('File übersprungen (zu groß)');
             this.logger.log(this.label, 'File übersprungen (zu groß)', {
@@ -145,7 +152,9 @@ class DummyProcessor extends FileProcessor {
             ctime: stats.ctime.toISOString(),
             status: 'done',
             lastEvent: job.event,
-            processedAt: new Date().toISOString()
+            processedAt: new Date().toISOString(),
+            startedAt,
+            finishedAt: new Date().toISOString()
         });
         progress?.('Fertig');
         this.logger.log(this.label, 'File verarbeitet (Dummy)', { path: job.path, event: job.event, size: stats.size });

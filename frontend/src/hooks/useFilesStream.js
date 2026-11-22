@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { emitFileUpdate } from '../services/fileUpdates.js';
 
 const RECONNECT_MS = 2000;
 
@@ -12,8 +13,10 @@ const RECONNECT_MS = 2000;
  * Progress-Zeilen kommen als separate {type:'progress'}-Messages (echtes Realtime).
  *
  * Protokoll:
- *   { type: 'snapshot', data: snapshot } — einmalig auf Connect
- *   { type: 'update',   data: snapshot } — bei jeder Änderung
+ *   { type: 'snapshot', data: snapshot } — einmalig auf Connect (slim: stats/queue, KEIN files[])
+ *   { type: 'update',   data: snapshot } — bei jeder Änderung (slim)
+ *   { type: 'file',     data: entry }    — Single-File-Upsert (neu/geändert)
+ *   { type: 'file:removed', path }       — Single-File-Removal
  *   { type: 'progress', jobId, line, ts } — pro Progress-Zeile (Realtime)
  */
 export function useFilesStream({ enabled = true } = {}) {
@@ -50,6 +53,11 @@ export function useFilesStream({ enabled = true } = {}) {
               if (job.progressLog && job.progressLog.length > 0) logs[job.id] = job.progressLog;
             }
             setProgressLogs(logs);
+          } else if (msg.type === 'file') {
+            // Single-File-Upsert → Pub/Sub (Consumer entscheidet, ob die Datei auf der geladenen Seite ist).
+            emitFileUpdate({ type: 'upsert', entry: msg.data });
+          } else if (msg.type === 'file:removed') {
+            emitFileUpdate({ type: 'removed', path: msg.path });
           } else if (msg.type === 'progress') {
             // Neue Progress-Zeile anhängen (Realtime, sofort sichtbar).
             setProgressLogs((prev) => ({

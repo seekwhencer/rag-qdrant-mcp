@@ -65,7 +65,7 @@ export default function FilesPage() {
               <div className="files__section-header">
                 <h2>{t('files.files.title')}</h2>
               </div>
-              <FilesTable files={data.files || []} />
+              <FilesTable />
             </section>
           </>
         )}

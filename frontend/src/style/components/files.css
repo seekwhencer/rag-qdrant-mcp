@@ -44,8 +44,13 @@
   margin-left: var(--space-2);
 }
 
-.files__status.is-on { color: var(--color-success); }
-.files__status.is-off { color: var(--color-error); }
+.files__status.is-on {
+  color: var(--color-success);
+}
+
+.files__status.is-off {
+  color: var(--color-error);
+}
 
 .files__updated {
   font-size: var(--fs-xs);
@@ -105,10 +110,21 @@
   color: var(--color-text);
 }
 
-.files__stat--processing .files__stat-value { color: var(--color-primary); }
-.files__stat--done .files__stat-value { color: var(--color-success); }
-.files__stat--error .files__stat-value { color: var(--color-error); }
-.files__stat--cancelled .files__stat-value { color: var(--color-muted); }
+.files__stat--processing .files__stat-value {
+  color: var(--color-primary);
+}
+
+.files__stat--done .files__stat-value {
+  color: var(--color-success);
+}
+
+.files__stat--error .files__stat-value {
+  color: var(--color-error);
+}
+
+.files__stat--cancelled .files__stat-value {
+  color: var(--color-muted);
+}
 
 /* ===== Sections ===== */
 .files__section {
@@ -185,6 +201,20 @@
   word-break: break-all;
 }
 
+/* Finished-Zelle: Uhrzeit, bei vergangenen Tagen zusätzlich das Datum (kleiner) darunter. */
+.files__finished {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.3;
+}
+
+.files__finished-date {
+  font-size: var(--fs-3xs);
+  color: var(--color-muted);
+  font-weight: 700;
+}
+
 /* ===== Event tags ===== */
 .files__tag {
   display: inline-block;
@@ -245,8 +275,13 @@
   background-color: color-mix(in srgb, var(--color-error) 12%, transparent);
 }
 
-.files__status--cancelled { color: var(--color-muted); }
-.files__status--deleted { color: var(--color-muted); }
+.files__status--cancelled {
+  color: var(--color-muted);
+}
+
+.files__status--deleted {
+  color: var(--color-muted);
+}
 
 .files__status--skipped {
   color: var(--color-validation);
@@ -279,6 +314,21 @@
   transform: rotate(90deg);
 }
 
+/* Requeue-Button: Icon dreht sich während des Requests. */
+.files__spin {
+  animation: files-spin 1s linear infinite;
+}
+
+@keyframes files-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Blinkendes Viereck: neue Log-Zeile seit letztem Aufklappen. */
 .files__blink {
   display: inline-block;
@@ -292,8 +342,15 @@
 }
 
 @keyframes files-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.15; }
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.15;
+  }
 }
 
 /* Progress-Log-Zeile (aufgeklappt). */
@@ -333,6 +390,49 @@
   font-style: italic;
 }
 
+/* ===== Detail-Ansicht (On-Demand) ===== */
+.files__detail-row td {
+  background-color: var(--color-surface-alt);
+  padding: var(--space-3) var(--space-4);
+}
+
+.files__detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+.files__detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.files__detail-label {
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+
+.files__detail-value {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--color-text);
+  word-break: break-all;
+}
+
+.files__detail-state {
+  font-size: var(--fs-sm);
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.files__detail-state--error {
+  color: var(--color-error);
+}
+
 /* ===== Empty ===== */
 .files__empty {
   margin: 0;
@@ -344,23 +444,396 @@
   border-radius: var(--radius);
 }
 
+/* ===== Sortable Spaltenkopf ===== */
+.files__table th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.files__table th.sortable:hover {
+  color: var(--color-primary);
+}
+
+.files__table th .files__sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.files__table th .files__sort-btn:hover {
+  color: var(--color-primary);
+}
+
+.files__table th .files__sort-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* ===== Files-Grid (DIV-basiert, ersetzt <table> in FilesTable) =====
+   Gleiche Optik wie .files__table, aber als CSS-Grid aus DIVs.
+   Feste Spaltenbreiten (geteilt über --grid-cols) garantieren, dass Kopf- und
+   Zeilen-Spalten exakt übereinanderliegen — ohne <table>-Semantik. */
+.files__grid {
+  --grid-cols: minmax(0, 1fr) 84px 84px 100px 108px 96px 60px;
+  width: 100%;
+  font-size: var(--fs-sm);
+}
+
+.files__grid-head,
+.files__grid-row {
+  display: grid;
+  grid-template-columns: var(--grid-cols);
+  align-items: center;
+}
+
+.files__grid-row {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.files__grid-row.files__row--expanded {
+  border: 1px solid var(--color-primary);
+  margin: var(--space-1) 0;
+}
+
+/* Kopf-Zellen (war <th>). */
+.files__grid-cell--head {
+  text-align: left;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-surface-alt);
+  white-space: nowrap;
+}
+
+/* Body-Zellen (war <td>). */
+.files__grid-cell {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  min-width: 0;
+}
+
+/* Letztes Element im Body: kein unterer Border. */
+.files__grid-body>.files__grid-row:last-child .files__grid-cell {
+  border-bottom: none;
+}
+
+/* Row-Hover (ganze Zeile). */
+.files__grid-row:hover {
+  background-color: var(--color-surface-alt);
+}
+
+/* Sortierbarer Spaltenkopf (DIV-Variante). */
+.files__grid-cell--sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.files__grid-cell--sortable:hover {
+  color: var(--color-primary);
+}
+
+.files__grid-cell--sortable .files__sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.files__grid-cell--sortable .files__sort-btn:hover {
+  color: var(--color-primary);
+}
+
+.files__grid-cell--sortable .files__sort-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Detail (aufgeklappt) — IN der Zeile, volle Breite über alle Spalten. */
+.files__grid-detail {
+  grid-column: 1 / -1;
+  background-color: var(--color-surface-alt);
+  padding: var(--space-3) var(--space-4);
+}
+
+/* State im Body (Loading / Error) — ersetzt frühere Full-Component-Returns. */
+.files__grid-state {
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.files__grid-state .btn {
+  margin-top: var(--space-2);
+}
+
 /* ===== Pagination ===== */
 .files__pagination {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--color-border);
   background-color: var(--color-surface-alt);
   font-size: var(--fs-xs);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
 }
 
+.files__pagination-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Seitenlängen-Select */
+.files__page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+}
+
+.files__page-size select {
+  font: inherit;
+  font-size: var(--fs-xs);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+/* Retry-Button im Fehler-Zustand */
+.files__error .btn {
+  margin-top: var(--space-2);
+}
+
+/* ===== Filter-Leiste (über der File-Liste) ===== */
+.files__filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background-color: var(--color-surface-alt);
+  position: relative;
+}
+
+.files__filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.files__filter-field--q {
+  flex: 1 1 180px;
+}
+
+.files__filter-field--range {
+  flex: 1 1 220px;
+}
+
+/* Event + Status: nebeneinander auf einer Zeile (je ~Hälfte). */
+.files__filter-field--event,
+.files__filter-field--status {
+  flex: 1 1 45%;
+}
+
+.files__filter-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+/* Stichwort-Eingabe */
+.files__filter-q-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.files__filter-q-icon {
+  position: absolute;
+  left: var(--space-2);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.files__filter-input {
+  width: 100%;
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-1) + 16px + var(--space-1));
+}
+
+.files__filter-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.files__filter-clear {
+  position: absolute;
+  right: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.files__filter-clear:hover {
+  color: var(--color-text);
+  background-color: var(--color-border);
+}
+
+/* Reset-Button: rechts ausrichten */
+.files__filter-reset {
+  margin-left: auto;
+  position: absolute;
+  top: calc(var(--space-8) * -1);
+  right: 0;
+}
+
+/* Status-Chips (Multi-Select) */
+.files__filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.files__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-2);
+  cursor: pointer;
+  transition: border-color var(--transition), background-color var(--transition), color var(--transition);
+}
+
+.files__chip:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+}
+
+.files__chip--on {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
+  background-color: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.files__chip-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: var(--fs-3xs);
+  font-family: var(--font-mono);
+  color: var(--color-surface);
+  background-color: var(--color-primary);
+  border-radius: var(--radius-pill);
+}
+
+/* ===== Von-Bis-Slider (dual-thumb) ===== */
+.range-slider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.range-slider__label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.range-slider__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.range-slider__track-wrap {
+  position: relative;
+  flex: 1;
+  height: 16px;
+}
+
+.range-slider__track {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.range-slider__range {
+  position: absolute;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--slider-accent, var(--color-primary));
+}
+
+.range-slider__value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 /* ===== Mobile ===== */
 @media (max-width: 820px) {
   .files__stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .files__filter-field--q,
+  .files__filter-field--range {
+    flex: 1 1 100%;
+  }
+
+  .files__filter-reset {
+    margin-left: 0;
   }
 }

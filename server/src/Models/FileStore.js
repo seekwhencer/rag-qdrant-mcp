@@ -1,12 +1,4 @@
-/**
- * Entry-Felder, die eigene DB-Spalten haben.
- * Alle übrigen Entry-Felder landen im `meta`-JSON (Fangnetz für arbitrary meta).
- * (Exportiert: `import.js` nutzt dieselbe Spalten-/Meta-Aufteilung.)
- */
-export const KNOWN_FIELDS = new Set([
-    'path', 'size', 'mtime', 'ctime', 'status',
-    'lastEvent', 'processedAt', 'deletedAt', 'updatedAt'
-]);
+import { globToRegex } from '../Utils/glob.js';
 
 /**
  * DATETIME (Date) → ISO-String (UTC); null/undefined → null.
@@ -36,30 +28,28 @@ export function toDbDatetime(value) {
 
 /**
  * DB-Zeile → Entry (Snapshot-Shape, identisch zum JSON-Store).
- * - `meta`-JSON wird in den Entry gespreizt.
  * - `id` / `created_at` werden NICHT übernommen (Snapshot-Shape bleibt stabil).
  * @param {object} row
  * @returns {object}
  */
 function rowToEntry(row) {
     const entry = {};
-    if (row.meta) {
-        let meta;
-        try {
-            meta = typeof row.meta === 'string' ? JSON.parse(row.meta) : row.meta;
-        } catch {
-            meta = {};
-        }
-        if (meta && typeof meta === 'object') Object.assign(entry, meta);
-    }
     entry.path = row.path;
+    // `hash` = Generated Column (SHA-256 des Pfads) — stabiler Identifier für den
+    // Bild-Speicherpfad (`imagesDir/<hash>/`). Immer konsistent mit `path`.
+    entry.hash = row.hash;
     entry.size = row.size;
     entry.mtime = toIso(row.mtime);
     entry.ctime = toIso(row.ctime);
     entry.status = row.status;
     entry.lastEvent = row.last_event;
     entry.processedAt = toIso(row.processed_at);
+    entry.startedAt = toIso(row.started_at);
+    entry.finishedAt = toIso(row.finished_at);
     entry.deletedAt = toIso(row.deleted_at);
+    entry.chunkCount = row.chunk_count;
+    entry.processingDurationMs = row.processing_duration_ms;
+    entry.imageCount = row.image_count;
     entry.updatedAt = toIso(row.updated_at);
     return entry;
 }
@@ -73,14 +63,114 @@ function rowToEntry(row) {
  * (Exportiert: `import.js` nutzt dieselbe ODKU-Syntax für den Batch-Import.)
  */
 export const UPSERT_SQL = `
-    INSERT INTO files (path, size, mtime, ctime, status, last_event, processed_at, deleted_at, meta)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO files (path, size, mtime, ctime, status, last_event, processed_at, started_at, finished_at, deleted_at, chunk_count, processing_duration_ms, image_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
         size = VALUES(size), mtime = VALUES(mtime), ctime = VALUES(ctime),
         status = VALUES(status), last_event = VALUES(last_event),
-        processed_at = VALUES(processed_at), deleted_at = VALUES(deleted_at),
-        meta = VALUES(meta)
+        processed_at = VALUES(processed_at), started_at = VALUES(started_at), finished_at = VALUES(finished_at),
+        deleted_at = VALUES(deleted_at),
+        chunk_count = VALUES(chunk_count), processing_duration_ms = VALUES(processing_duration_ms),
+        image_count = VALUES(image_count)
 `;
+
+/**
+ * Sort-Schlüssel → SQL-Spalte (Whitelist, keine Injection).
+ * @type {Record<string, string>}
+ */
+const SORT_COLUMNS = {
+    path: 'path',
+    size: 'size',
+    duration: 'processing_duration_ms',
+    mtime: 'mtime',
+    finishedAt: 'finished_at',
+    status: 'status',
+    lastEvent: 'last_event'
+};
+
+/**
+ * Liste-Filter (UI-Filter) → SQL-WHERE-Klausel + Parameter.
+ * Alle Felder optional; nur gesetzte Werte erzeugen Klauseln (AND-verknüpft).
+ *   - q:            Stichwort, case-insensitive LIKE auf `path`
+ *   - sizeMin/Max:  Bereich auf `size` (NULL wird ausgeschlossen)
+ *   - durationMin/Max: Bereich auf `processing_duration_ms` (NULL wird ausgeschlossen)
+ *   - status:       geordnete Liste → `status IN (...)`
+ *   - lastEvent:    exakte Übereinstimmung; der Sonderwert 'null' → `last_event IS NULL`
+ * @param {object | undefined | null} filter
+ * @returns {{ where: string, params: (string|number)[] }}
+ */
+export function buildListFilterSql(filter) {
+    const clauses = [];
+    const params = [];
+    if (!filter) return { where: '', params };
+
+    if (typeof filter.q === 'string' && filter.q.trim() !== '') {
+        clauses.push('path LIKE ?');
+        params.push(`%${filter.q.trim()}%`);
+    }
+    if (Number.isFinite(filter.sizeMin)) {
+        clauses.push('size >= ?');
+        params.push(filter.sizeMin);
+    }
+    if (Number.isFinite(filter.sizeMax)) {
+        clauses.push('size <= ?');
+        params.push(filter.sizeMax);
+    }
+    if (Number.isFinite(filter.durationMin)) {
+        clauses.push('processing_duration_ms >= ?');
+        params.push(filter.durationMin);
+    }
+    if (Number.isFinite(filter.durationMax)) {
+        clauses.push('processing_duration_ms <= ?');
+        params.push(filter.durationMax);
+    }
+    if (Array.isArray(filter.status) && filter.status.length > 0) {
+        const placeholders = filter.status.map(() => '?').join(', ');
+        clauses.push(`status IN (${placeholders})`);
+        params.push(...filter.status);
+    }
+    if (typeof filter.lastEvent === 'string' && filter.lastEvent !== '') {
+        if (filter.lastEvent === 'null') {
+            clauses.push('last_event IS NULL');
+        } else {
+            clauses.push('last_event = ?');
+            params.push(filter.lastEvent);
+        }
+    }
+    return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/**
+ * Whitelist (Glob-Patterns) → SQL-WHERE-Klausel via REGEXP.
+ * Semantik identisch zu matchesAny():
+ *   - leer/undefined → kein Filter (alle Dateien)
+ *   - ungültiges Pattern (nicht-String/leer/Whitespace) → wird übersprungen
+ *   - ALLE Patterns ungültig → WHERE 1=0 (keine Datei)
+ * Case-Sensitive via COLLATE utf8mb4_bin (JS-Regex ist case-sensitive;
+ * die Spalte ist utf8mb4_unicode_ci → ohne COLLATE wäre REGEXP case-INsensitive).
+ * @param {string[] | undefined | null} whitelist
+ * @returns {{ where: string, params: string[] }}
+ */
+export function buildFileFilterSql(whitelist) {
+    if (!Array.isArray(whitelist) || whitelist.length === 0) {
+        return { where: '', params: [] };
+    }
+    const clauses = [];
+    const params = [];
+    for (const p of whitelist) {
+        if (typeof p !== 'string') continue;
+        const trimmed = p.trim();
+        if (trimmed === '') continue;
+        try {
+            clauses.push('path COLLATE utf8mb4_bin REGEXP ?');
+            params.push(globToRegex(trimmed).source);
+        } catch { /* ungültiges Pattern → überspringen (wie matchesAny) */ }
+    }
+    if (clauses.length === 0) {
+        return { where: 'WHERE 1=0', params: [] };
+    }
+    return { where: `WHERE (${clauses.join(' OR ')})`, params };
+}
 
 /**
  * Model für die File-Struktur (Tabelle `files`, ersetzt den JSON-Store `files.json`).
@@ -127,8 +217,8 @@ class FileStore {
             const [rows] = await conn.query('SELECT * FROM files WHERE path = ? FOR UPDATE', [relPath]);
             const existing = rows.length ? rowToEntry(rows[0]) : {};
             // Merge-Semantik (Plan 6.2): `{ ...existing, ...meta, path, updatedAt: now }`.
-            // `...existing` spreizt ALLE Felder (inkl. `meta`-JSON-Felder) — unangetastete
-            // Felder bleiben erhalten, `...meta` gewinnt (latest-wins).
+            // `...existing` spreizt ALLE Felder — unangetastete Felder bleiben erhalten,
+            // `...meta` gewinnt (latest-wins).
             const entry = {
                 ...existing,
                 size: existing.size ?? null,
@@ -137,19 +227,22 @@ class FileStore {
                 status: existing.status ?? 'done',
                 lastEvent: existing.lastEvent ?? null,
                 processedAt: existing.processedAt ?? null,
+                startedAt: existing.startedAt ?? null,
+                finishedAt: existing.finishedAt ?? null,
                 deletedAt: existing.deletedAt ?? null,
+                chunkCount: existing.chunkCount ?? null,
+                processingDurationMs: existing.processingDurationMs ?? null,
+                imageCount: existing.imageCount ?? null,
                 updatedAt: existing.updatedAt ?? null,
                 ...meta,
                 path: relPath,
                 updatedAt: now
             };
-            const metaJson = {};
-            for (const [k, v] of Object.entries(entry)) {
-                if (!KNOWN_FIELDS.has(k)) metaJson[k] = v;
-            }
             await conn.query(UPSERT_SQL, [
                 relPath, entry.size, toDbDatetime(entry.mtime), toDbDatetime(entry.ctime), entry.status,
-                entry.lastEvent, toDbDatetime(entry.processedAt), toDbDatetime(entry.deletedAt), JSON.stringify(metaJson)
+                entry.lastEvent, toDbDatetime(entry.processedAt), toDbDatetime(entry.startedAt),
+                toDbDatetime(entry.finishedAt), toDbDatetime(entry.deletedAt),
+                entry.chunkCount, entry.processingDurationMs, entry.imageCount ?? null
             ]);
             await conn.commit();
             return entry;
@@ -179,6 +272,107 @@ class FileStore {
     }
 
     /**
+     * Anzahl der (gefilterten) Dateien.
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<number>}
+     */
+    async countFiltered(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        try {
+            const [rows] = await this.db.pool.query(`SELECT COUNT(*) AS n FROM files ${where}`, params);
+            return rows[0].n;
+        } catch (err) {
+            this.logger.error(this.label, 'countFiltered failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Volle, gefilterte Liste (unsortiert) — für den WS-Diff.
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<object[]>}
+     */
+    async listFiltered(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        try {
+            const [rows] = await this.db.pool.query(`SELECT * FROM files ${where} ORDER BY path`, params);
+            return rows.map(rowToEntry);
+        } catch (err) {
+            this.logger.error(this.label, 'listFiltered failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Paginierte + sortierte Liste (nur eine Seite).
+     * - NULLs immer zuletzt (unabhängig von `dir`) + deterministischer Tie-Breaker (`path`).
+     * - `pageSize = 0` → kein LIMIT (alle Einträge).
+     * - `filter` (optional): UI-Filter (q, size, duration, status, lastEvent) —
+     *   wird AND-verknüpft mit der Whitelist. Bei `sort = status` + gesetztem
+     *   `filter.status` sortiert die Auswahlreihenfolge (FIELD()).
+     * @param {object} p
+     * @param {number} p.page      1-basierte Seitennummer
+     * @param {number} p.pageSize  10|20|50|100|0 (0 = alle)
+     * @param {string} p.sort      path|size|duration|mtime|finishedAt|status|lastEvent
+     * @param {string} p.dir       asc|desc
+     * @param {string[]} [p.whitelist] - Glob-Patterns (leer → alle)
+     * @param {object} [p.filter]  - UI-Filter (s. buildListFilterSql)
+     * @returns {Promise<{items: object[], total: number, page: number, pageSize: number, sort: string, dir: string}>}
+     */
+    async listPage({ page, pageSize, sort, dir, whitelist, filter }) {
+        const col = SORT_COLUMNS[sort];
+        if (!col) {
+            throw Object.assign(new Error(`invalid sort: ${sort}`), { code: 'invalid_sort' });
+        }
+        const { where: whitelistWhere, params: whitelistParams } = buildFileFilterSql(whitelist);
+        const { where: filterWhere, params: filterParams } = buildListFilterSql(filter);
+
+        // Beide WHERE-Klauseln AND-verknüpfen (Whitelist liefert "WHERE …" oder "").
+        const whereClauses = [];
+        const params = [];
+        if (whitelistWhere) {
+            whereClauses.push(whitelistWhere.replace(/^WHERE\s+/, ''));
+            params.push(...whitelistParams);
+        }
+        if (filterWhere) {
+            whereClauses.push(filterWhere.replace(/^WHERE\s+/, ''));
+            params.push(...filterParams);
+        }
+        const where = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+        // Sortierung: bei `status` + gesetztem Status-Filter gilt die Auswahlreihenfolge
+        // (FIELD() — liefert 1-basierte Position, nie NULL → kein `IS NULL`-Trick nötig).
+        let orderSql;
+        if (sort === 'status' && Array.isArray(filter?.status) && filter.status.length > 0) {
+            const placeholders = filter.status.map(() => '?').join(', ');
+            orderSql = `FIELD(status, ${placeholders}) ${dir === 'asc' ? 'ASC' : 'DESC'}, path ASC`;
+            params.push(...filter.status);
+        } else {
+            orderSql = `${col} IS NULL ASC, ${col} ${dir === 'asc' ? 'ASC' : 'DESC'}, path ASC`;
+        }
+
+        try {
+            const [countRows] = await this.db.pool.query(`SELECT COUNT(*) AS n FROM files ${where}`, params);
+            const total = countRows[0].n;
+
+            const limitParams = [...params];
+            let limitSql = '';
+            if (pageSize > 0) {
+                limitSql = 'LIMIT ? OFFSET ?';
+                limitParams.push(pageSize, (page - 1) * pageSize);
+            }
+            const [rows] = await this.db.pool.query(
+                `SELECT * FROM files ${where} ORDER BY ${orderSql} ${limitSql}`,
+                limitParams
+            );
+            return { items: rows.map(rowToEntry), total, page, pageSize, sort, dir };
+        } catch (err) {
+            this.logger.error(this.label, 'listPage failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
      * Eintrag nach Pfad (oder null, wenn nicht vorhanden).
      * @param {string} relPath
      * @returns {Promise<object | null>}
@@ -189,6 +383,62 @@ class FileStore {
             return rows.length ? rowToEntry(rows[0]) : null;
         } catch (err) {
             this.logger.error(this.label, `get failed for ${relPath}`, { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Detail-Ansicht eines Eintrags: Snapshot-Shape (rowToEntry) + `createdAt`.
+     * `created_at` wird bewusst NICHT in der Snapshot-Shape mitgeführt (Shape bleibt
+     * stabil) — der Detail-Endpunkt liefert es zusätzlich.
+     * @param {string} relPath
+     * @returns {Promise<object | null>}
+     */
+    async getDetail(relPath) {
+        try {
+            const [rows] = await this.db.pool.query('SELECT * FROM files WHERE path = ?', [relPath]);
+            if (!rows.length) return null;
+            const detail = rowToEntry(rows[0]);
+            detail.createdAt = toIso(rows[0].created_at);
+            return detail;
+        } catch (err) {
+            this.logger.error(this.label, `getDetail failed for ${relPath}`, { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Stellt sicher, dass für jeden Pfad eine `files`-Zeile existiert, und gibt
+     * deren IDs zurück (Map: relPath → id).
+     *
+     * - Fehlende Zeilen werden angelegt (status 'pending') — `INSERT IGNORE`
+     *   überspringt vorhandene Zeilen (keine Status-Übersteuerung).
+     * - Vorhandene Zeilen bleiben unverändert (latest-wins beim späteren
+     *   Processor-Upsert).
+     *
+     * @param {string[]} relPaths - Pfade relativ zum storage-Root
+     * @returns {Promise<object>} Map relPath → files.id (fehlende Pfade → kein Eintrag)
+     */
+    async ensureIds(relPaths) {
+        const unique = [...new Set(relPaths)];
+        if (unique.length === 0) return {};
+        try {
+            const valuePlaceholders = unique.map(() => '(?, ?)').join(', ');
+            const insertParams = unique.flatMap((p) => [p, 'pending']);
+            await this.db.pool.query(
+                `INSERT IGNORE INTO files (path, status) VALUES ${valuePlaceholders}`,
+                insertParams
+            );
+            const inPlaceholders = unique.map(() => '?').join(', ');
+            const [rows] = await this.db.pool.query(
+                `SELECT path, id FROM files WHERE path IN (${inPlaceholders})`,
+                unique
+            );
+            const map = {};
+            for (const row of rows) map[row.path] = row.id;
+            return map;
+        } catch (err) {
+            this.logger.error(this.label, 'ensureIds failed', { error: err.message });
             throw err;
         }
     }

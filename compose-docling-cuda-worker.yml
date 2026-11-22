@@ -1,0 +1,87 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: rag-qdrant-mcp-docling-redis
+    restart: unless-stopped
+    volumes:
+      - ./data/docling/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 1. API & Web-UI (braucht selbst keine GPU mehr, verteilt nur Jobs)
+  docling:
+    image: quay.io/docling-project/docling-serve-cu130:v1.37.0
+    container_name: rag-qdrant-mcp-docling
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "5001:5001"
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "true"
+      DOCLING_SERVE_ENG_KIND: "rq"
+      DOCLING_SERVE_ENG_RQ_REDIS_URL: "redis://redis:6379/0"
+    volumes:
+      - ./data/docling/cache:/root/.cache
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # 2. Worker für die erste RTX 5060 Ti (GPU 0)
+  docling-worker-gpu0:
+    image: quay.io/docling-project/docling-serve-cu130:v1.37.0
+    container_name: rag-qdrant-mcp-docling-worker-0
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["docling-serve", "rq-worker"]
+    environment:
+      DOCLING_DEVICE: "cuda"
+      DOCLING_NUM_THREADS: "4"
+      DOCLING_PERF_PAGE_BATCH_SIZE: "16"
+      DOCLING_PERF_ELEMENTS_BATCH_SIZE: "32"
+      DOCLING_SERVE_ENG_KIND: "rq"
+      DOCLING_SERVE_ENG_RQ_REDIS_URL: "redis://redis:6379/0"
+    volumes:
+      - ./data/docling/cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+
+  # 3. Worker für die zweite RTX 5060 Ti (GPU 1)
+  docling-worker-gpu1:
+    image: quay.io/docling-project/docling-serve-cu130:v1.37.0
+    container_name: rag-qdrant-mcp-docling-worker-1
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["docling-serve", "rq-worker"]
+    environment:
+      DOCLING_DEVICE: "cuda"
+      DOCLING_NUM_THREADS: "4"
+      DOCLING_PERF_PAGE_BATCH_SIZE: "16"
+      DOCLING_PERF_ELEMENTS_BATCH_SIZE: "32"
+      DOCLING_SERVE_ENG_KIND: "rq"
+      DOCLING_SERVE_ENG_RQ_REDIS_URL: "redis://redis:6379/0"
+    volumes:
+      - ./data/docling/cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["1"]
+              capabilities: [gpu]

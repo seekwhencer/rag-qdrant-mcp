@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pause, Play, XCircle } from 'lucide-react';
-import { pauseQueue, resumeQueue, abortQueue } from '../../api/files.js';
+import { Pause, Play, XCircle, RotateCcw } from 'lucide-react';
+import { pauseQueue, resumeQueue, abortQueue, retryErroredQueue } from '../../api/files.js';
 
 /**
  * Queue-Steuerung: Pause/Resume + Abbrechen.
@@ -38,6 +38,10 @@ export default function QueueControls({ paused }) {
       <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => run(abortQueue)}>
         <XCircle size={16} />
         <span>{t('files.queue.abort')}</span>
+      </button>
+      <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => run(retryErroredQueue)}>
+        <RotateCcw size={16} />
+        <span>{t('files.queue.retryErrored')}</span>
       </button>
     </div>
   );

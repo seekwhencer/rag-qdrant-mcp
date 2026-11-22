@@ -10,7 +10,14 @@ import { WebSocketServer } from 'ws';
  * Protokoll (JSON):
  *   Server → Client:
  *     { type: 'snapshot', data: snapshot } — einmalig auf Connect
- *     { type: 'update',   data: snapshot } — bei jeder Änderung
+ *     { type: 'update',   data: snapshot } — bei jeder Änderung (debounced)
+ *     { type: 'file',     data: entry }    — pro neu/geänderter Datei (Single-File-Upsert)
+ *     { type: 'file:removed', path: string } — pro entfernter Datei
+ *     { type: 'progress', jobId, line, ts } — pro Progress-Zeile
+ *
+ *   snapshot/update = slim Snapshot (ts, root, dataDir, enabled, concurrency,
+ *   dummyDelaySec, paused, store, stats, queue) — KEIN files[] (stats.files = Anzahl).
+ *   Die File-Liste kommt per REST: GET /api/files/list (paginiert + sortiert).
  */
 class FilesWebSocket {
     /**
@@ -29,10 +36,11 @@ class FilesWebSocket {
     async onConnection(ws) {
         this.logger.log(this.label, `Client verbunden (${this.wss.clients.size} aktiv)`);
 
-        // 1) Aktueller Snapshot (async: DB-Roundtrip).
+        // 1) Frischer Snapshot (async: DB-Roundtrip) — beim Betreten des
+        //    /files-Bereichs wird die File-Liste neu aus der DB geladen.
         let snap;
         try {
-            snap = await this.fileService.getSnapshot();
+            snap = await this.fileService.getFreshSnapshot();
         } catch (err) {
             this.logger.error(this.label, `snapshot failed: ${err.message}`);
             ws.terminate();

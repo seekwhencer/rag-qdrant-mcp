@@ -68,9 +68,11 @@ class FileQueue extends EventEmitter {
      * Legt einen Job in die Queue (Dedup: latest-wins pro Pfad).
      * @param {string} path - Pfad relativ zum storage-Root
      * @param {'create'|'modify'|'delete'} event
+     * @param {{force?: boolean}} [options] - force=true → Processor muss die Datei
+     *   neu verarbeiten (kein Skip bei "done + mtime unverändert")
      * @returns {object|null} der neue Job (null, wenn verworfen)
      */
-    enqueue(path, event) {
+    enqueue(path, event, options = {}) {
         if (!VALID_EVENTS.includes(event)) {
             throw new Error(`invalid event: ${event}`);
         }
@@ -86,7 +88,7 @@ class FileQueue extends EventEmitter {
                 return null;
             }
         }
-        const job = this.createJob(path, event);
+        const job = this.createJob(path, event, !!options.force);
         this.jobs.set(job.id, job);
         this.order.push(job.id);
         this.byPath.set(path, job.id);
@@ -316,6 +318,33 @@ class FileQueue extends EventEmitter {
     }
 
     /**
+     * Setzt alle error-Jobs zurück auf pending (retries=0, error=null, retryAt=null).
+     * Dispatcher wird danach neu gestartet.
+     * @returns {number} Anzahl der zurückgesetzten Jobs
+     */
+    retryErrored() {
+        let count = 0;
+        for (const job of this.jobs.values()) {
+            if (job.status !== 'error') continue;
+            job.status = 'pending';
+            job.retries = 0;
+            job.retryAt = null;
+            job.error = null;
+            job.finishedAt = null;
+            job.result = null;
+            job.progressLog = [];
+            this.byPath.set(job.path, job.id);
+            count++;
+        }
+        if (count > 0) {
+            this.logger.log(this.label, `${count} Error-Jobs zurückgesetzt`);
+            this.emitChange('retry-errored', { count });
+            this.dispatch();
+        }
+        return count;
+    }
+
+    /**
      * Räumt auf: Timer stoppen, aktive Jobs abbrechen.
      */
     stop() {
@@ -339,23 +368,27 @@ class FileQueue extends EventEmitter {
     }
 
     /**
-     * Queue-Liste für den Snapshot: priorisiert nicht-pending Jobs
-     * (processing > done/error/cancelled > pending), jeweils neueste zuerst.
+     * Queue-Liste für den Snapshot: NUR pending + processing Jobs
+     * (processing zuerst, dann pending), jeweils neueste zuerst.
      * Cap: max. `limit` Jobs.
      *
      * Hintergrund: Die Queue verarbeitet FIFO (älteste zuerst) → die
-     * processing/done-Jobs sind die ältesten. Eine naive "neueste zuerst"-Cap
+     * processing-Jobs sind die ältesten. Eine naive "neueste zuerst"-Cap
      * würde genau diese Jobs abschneiden, sobald > limit pending-Jobs existieren
-     * (dann sieht das Dashboard nur pending-Jobs, kein processing/done).
+     * (dann sieht das Dashboard nur pending-Jobs, kein processing).
+     * Terminal-Jobs (done/error/cancelled) werden NICHT gelistet — sie sind
+     * abgeschlossen und in den Stats/DB-Records (started_at/finished_at) sichtbar.
      * @param {number} limit
      * @returns {object[]}
      */
     listPrioritized(limit) {
         const all = [...this.order].reverse().map((id) => this.jobs.get(id)).filter(Boolean);
         const processing = all.filter((j) => j.status === 'processing');
-        const finished = all.filter((j) => j.status === 'done' || j.status === 'error' || j.status === 'cancelled');
         const pending = all.filter((j) => j.status === 'pending');
-        return [...processing, ...finished, ...pending].slice(0, limit);
+        const error = all.filter((j) => j.status === 'error');
+        const cancelled = all.filter((j) => j.status === 'cancelled');
+        const done = all.filter((j) => j.status === 'done');
+        return [...processing, ...pending, ...error, ...cancelled, ...done].slice(0, limit);
     }
 
     /**
@@ -365,6 +398,23 @@ class FileQueue extends EventEmitter {
      */
     get(id) {
         return this.jobs.get(id) || null;
+    }
+
+    /**
+     * Position eines Jobs in der Queue (1-basiert, Enqueue-Reihenfolge unter
+     * den aktiven Jobs — done-Jobs zählen NICHT mit).
+     * @param {string} id
+     * @returns {number|null} Position (1-basiert) oder null, wenn der Job nicht aktiv ist
+     */
+    positionOf(id) {
+        let pos = 0;
+        for (const jobId of this.order) {
+            const job = this.jobs.get(jobId);
+            if (!job || job.status === 'done') continue;
+            pos++;
+            if (jobId === id) return pos;
+        }
+        return null;
     }
 
     /**
@@ -383,13 +433,15 @@ class FileQueue extends EventEmitter {
      * Erzeugt ein neues Job-Objekt.
      * @param {string} path
      * @param {string} event
+     * @param {boolean} [force=false] - true → Processor muss neu verarbeiten (kein Skip)
      * @returns {object}
      */
-    createJob(path, event) {
+    createJob(path, event, force = false) {
         return {
             id: randomUUID(),
             path,
             event,
+            force: !!force,
             status: 'pending',
             enqueuedAt: new Date().toISOString(),
             startedAt: null,

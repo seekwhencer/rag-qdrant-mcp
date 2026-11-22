@@ -31,7 +31,19 @@ function makeConfig(overrides = {}) {
 }
 
 function makeMockDatabase() {
+    const pool = {
+        query: () => Promise.resolve([{ affectedRows: 0 }]),
+        getConnection: () => Promise.resolve({
+            beginTransaction: () => Promise.resolve(),
+            query: () => Promise.resolve([{ affectedRows: 0 }]),
+            commit: () => Promise.resolve(),
+            rollback: () => Promise.resolve(),
+            release: () => {}
+        }),
+        end: () => Promise.resolve()
+    };
     return {
+        pool,
         connect: () => Promise.resolve(),
         close: () => Promise.resolve()
     };
@@ -40,7 +52,23 @@ function makeMockDatabase() {
 function makeMockStore(files = []) {
     return {
         list: () => Promise.resolve(files),
-        upsert: () => Promise.resolve({})
+        countFiltered: () => Promise.resolve(files.length),
+        listFiltered: () => Promise.resolve(files),
+        upsert: () => Promise.resolve({}),
+        ensureIds: (paths) => Promise.resolve(Object.fromEntries(paths.map((p, i) => [p, i + 1])))
+    };
+}
+
+function makeMockQueueStore(jobs = []) {
+    return {
+        list: () => Promise.resolve(jobs),
+        upsert: () => Promise.resolve(),
+        remove: () => Promise.resolve(),
+        sync: () => Promise.resolve(),
+        setPendingToPaused: () => Promise.resolve(0),
+        setPausedToPending: () => Promise.resolve(0),
+        setAllToAborted: () => Promise.resolve(0),
+        setErrorToPending: () => Promise.resolve(0)
     };
 }
 
@@ -62,6 +90,28 @@ function makeSpyWatcher() {
     return w;
 }
 
+/** Vollständige rowToEntry-Shape (für Diff-Tests). */
+function makeEntry(path, overrides = {}) {
+    return {
+        path,
+        hash: `hash-${path}`,
+        size: 100,
+        mtime: '2026-11-20T10:00:00.000Z',
+        ctime: '2026-11-20T09:00:00.000Z',
+        status: 'done',
+        lastEvent: 'create',
+        processedAt: '2026-11-20T10:00:05.000Z',
+        startedAt: '2026-11-20T10:00:01.000Z',
+        finishedAt: '2026-11-20T10:00:05.000Z',
+        deletedAt: null,
+        chunkCount: 3,
+        processingDurationMs: 4000,
+        imageCount: 1,
+        updatedAt: '2026-11-20T10:00:05.000Z',
+        ...overrides
+    };
+}
+
 afterEach(() => {
     vi.useRealTimers();
 });
@@ -72,13 +122,14 @@ describe('FileService', () => {
         expect(() => new FileService({ config: {} })).toThrow(/config/);
     });
 
-    it('buildet den Snapshot mit allen Feldern', async () => {
+    it('buildet den Snapshot mit allen Feldern (slim: KEIN files[], stats.files via countFiltered)', async () => {
         const config = makeConfig();
         const store = makeMockStore([{ path: 'a.txt', status: 'done' }]);
         const processor = makeMockProcessor();
         const queue = new FileQueue({ config, processor });
         const watcher = makeMockWatcher();
         const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+        service._storeConnected = true; // countFiltered wird nur bei verbundener DB aufgerufen
 
         const snap = await service.getSnapshot();
         expect(snap).toHaveProperty('ts');
@@ -96,46 +147,77 @@ describe('FileService', () => {
             files: 1
         });
         expect(Array.isArray(snap.queue)).toBe(true);
-        expect(Array.isArray(snap.files)).toBe(true);
-        expect(snap.files).toHaveLength(1);
+        // Slim-Snapshot: keine File-Liste mehr (Liste kommt per GET /api/files/list)
+        expect(snap).not.toHaveProperty('files');
     });
 
-    it('Snapshot filtert Files nach Whitelist (nur passende erscheinen)', async () => {
+    it('getFreshSnapshot: baut Snapshot immer neu aus der DB (nicht aus lastSnapshot)', async () => {
+        const config = makeConfig();
+        const store = {
+            countFiltered: vi.fn().mockResolvedValue(1),
+            listFiltered: vi.fn().mockResolvedValue([]),
+            upsert: () => Promise.resolve({}),
+            ensureIds: (paths) => Promise.resolve(Object.fromEntries(paths.map((p, i) => [p, i + 1])))
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+        service._storeConnected = true;
+
+        // Erster Snapshot (lastSnapshot noch null → buildSnapshot).
+        const first = await service.getSnapshot();
+        expect(first.stats.files).toBe(1);
+        expect(store.countFiltered).toHaveBeenCalledTimes(1);
+
+        // DB hat sich geändert (neue Datei) → getFreshSnapshot muss neu laden.
+        store.countFiltered.mockResolvedValue(2);
+
+        const snap = await service.getFreshSnapshot();
+        expect(store.countFiltered).toHaveBeenCalledTimes(2);
+        expect(snap.stats.files).toBe(2);
+        expect(service.lastSnapshot.stats.files).toBe(2);
+    });
+
+    it('Snapshot: Whitelist wird an countFiltered durchgereicht (Filter ist SQL-seitig)', async () => {
         const config = makeConfig({ whitelist: ['**/*.md'] });
-        const store = makeMockStore([
-            { path: 'a.md', status: 'done' },
-            { path: 'docs/b.md', status: 'done' },
-            { path: 'c.txt', status: 'done' },
-            { path: 'docs/d.txt', status: 'done' }
-        ]);
+        const store = {
+            countFiltered: vi.fn().mockResolvedValue(2),
+            listFiltered: vi.fn().mockResolvedValue([]),
+            upsert: () => Promise.resolve({})
+        };
         const processor = makeMockProcessor();
         const queue = new FileQueue({ config, processor });
         const watcher = makeMockWatcher();
         const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+        service._storeConnected = true;
 
         const snap = await service.getSnapshot();
-        expect(snap.files).toHaveLength(2);
-        expect(snap.files.map((f) => f.path).sort()).toEqual(['a.md', 'docs/b.md']);
+        expect(snap).not.toHaveProperty('files');
         expect(snap.stats.files).toBe(2);
+        expect(store.countFiltered).toHaveBeenCalledTimes(1);
+        expect(store.countFiltered).toHaveBeenCalledWith(['**/*.md']);
     });
 
-    it('Snapshot: leere Whitelist → alle Files erscheinen (kein Filter)', async () => {
+    it('Snapshot: leere Whitelist → countFiltered mit leerem Array (kein Filter)', async () => {
         const config = makeConfig({ whitelist: [] });
-        const store = makeMockStore([
-            { path: 'a.md', status: 'done' },
-            { path: 'c.txt', status: 'done' }
-        ]);
+        const store = {
+            countFiltered: vi.fn().mockResolvedValue(2),
+            listFiltered: vi.fn().mockResolvedValue([]),
+            upsert: () => Promise.resolve({})
+        };
         const processor = makeMockProcessor();
         const queue = new FileQueue({ config, processor });
         const watcher = makeMockWatcher();
         const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+        service._storeConnected = true;
 
         const snap = await service.getSnapshot();
-        expect(snap.files).toHaveLength(2);
         expect(snap.stats.files).toBe(2);
+        expect(store.countFiltered).toHaveBeenCalledWith([]);
     });
 
-    it('queue im Snapshot: neueste zuerst, cap 200', async () => {
+    it('queue im Snapshot: aus der DB-Tabelle file_queue', async () => {
         const config = makeConfig();
         const processor = makeMockProcessor();
         const queue = new FileQueue({ config, processor });
@@ -146,12 +228,26 @@ describe('FileService', () => {
         }
 
         const store = makeMockStore();
+        const queueJobs = Array.from({ length: 200 }, (_, i) => ({
+            id: `id-${i}`,
+            path: `f${249 - i}.txt`,
+            event: 'create',
+            status: 'pending',
+            position: i + 1,
+            retries: 0,
+            error: null,
+            enqueuedAt: new Date().toISOString(),
+            startedAt: null,
+            finishedAt: null
+        }));
+        const queueStore = makeMockQueueStore(queueJobs);
         const watcher = makeMockWatcher();
-        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+        const service = new FileService({ config, database: makeMockDatabase(), store, queueStore, processor, queue, watcher });
+        service._storeConnected = true;
 
         const snap = await service.getSnapshot();
         expect(snap.queue).toHaveLength(200);
-        // neueste zuerst
+        // Position 1 zuerst
         expect(snap.queue[0].path).toBe('f249.txt');
         expect(snap.queue[199].path).toBe('f50.txt');
     });
@@ -181,6 +277,53 @@ describe('FileService', () => {
         await service.removeJob('job123');
 
         expect(calls).toEqual(['pause', 'resume', 'abort', ['remove', 'job123']]);
+    });
+
+    it('requeueFile: enqueue mit force=true + refresh', async () => {
+        const config = makeConfig();
+        const store = makeMockStore();
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        queue.pause(); // Job bleibt pending (Mock-Processor würde sofort fertig werden)
+
+        const enqueues = [];
+        const origEnqueue = queue.enqueue.bind(queue);
+        queue.enqueue = (path, event, options) => { enqueues.push([path, event, options]); return origEnqueue(path, event, options); };
+
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        const job = await service.requeueFile('docs/a.pdf');
+        expect(enqueues).toEqual([['docs/a.pdf', 'modify', { force: true }]]);
+        expect(job).toBeTruthy();
+        expect(job.path).toBe('docs/a.pdf');
+        expect(job.force).toBe(true);
+        expect(job.status).toBe('pending');
+    });
+
+    it('requeueFile: leerer Pfad → missing_path', async () => {
+        const config = makeConfig();
+        const service = new FileService({
+            config,
+            database: makeMockDatabase(),
+            store: makeMockStore(),
+            processor: makeMockProcessor(),
+            queue: new FileQueue({ config, processor: makeMockProcessor() }),
+            watcher: makeMockWatcher()
+        });
+        await expect(service.requeueFile('')).rejects.toMatchObject({ code: 'missing_path' });
+        await expect(service.requeueFile('   ')).rejects.toMatchObject({ code: 'missing_path' });
+    });
+
+    it('requeueFile: Job läuft bereits → job_processing', async () => {
+        const config = makeConfig();
+        const processor = { process: () => new Promise(() => {}) }; // läuft ewig
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store: makeMockStore(), processor, queue, watcher });
+
+        queue.enqueue('a.txt', 'create'); // startet sofort (concurrency=1)
+        await expect(service.requeueFile('a.txt')).rejects.toMatchObject({ code: 'job_processing' });
     });
 
     it('Config-Change auf root → Watcher neu starten', async () => {
@@ -574,6 +717,105 @@ describe('FileService Processor-Auswahl (Schritt 4)', () => {
     });
 });
 
+describe('FileService Bild-Delegation (Schritt 4)', () => {
+    function makeImagesFake() {
+        return {
+            save: vi.fn(() => Promise.resolve()),
+            list: vi.fn(() => Promise.resolve([{ hash: 'abc123', name: 'image_1.png' }])),
+            resolveByHash: vi.fn(() => Promise.resolve({ absPath: '/tmp/data/images/a.pdf/image_1.png', mimeType: 'image/png' }))
+        };
+    }
+
+    it('listImages() delegiert an images.list(path)', async () => {
+        const config = makeConfig();
+        const images = makeImagesFake();
+        const service = new FileService({
+            config,
+            database: makeMockDatabase(),
+            store: makeMockStore(),
+            processor: makeMockProcessor(),
+            watcher: makeMockWatcher(),
+            images
+        });
+
+        const rows = await service.listImages('docs/a.pdf');
+        expect(images.list).toHaveBeenCalledTimes(1);
+        expect(images.list).toHaveBeenCalledWith('docs/a.pdf');
+        expect(rows).toEqual([{ hash: 'abc123', name: 'image_1.png' }]);
+    });
+
+    it('resolveImageByHash() delegiert an images.resolveByHash(hash)', async () => {
+        const config = makeConfig();
+        const images = makeImagesFake();
+        const service = new FileService({
+            config,
+            database: makeMockDatabase(),
+            store: makeMockStore(),
+            processor: makeMockProcessor(),
+            watcher: makeMockWatcher(),
+            images
+        });
+
+        const img = await service.resolveImageByHash('abc123');
+        expect(images.resolveByHash).toHaveBeenCalledTimes(1);
+        expect(images.resolveByHash).toHaveBeenCalledWith('abc123');
+        expect(img).toEqual({ absPath: '/tmp/data/images/a.pdf/image_1.png', mimeType: 'image/png' });
+    });
+
+    it('ohne images: listImages() → [] und resolveImageByHash() → null (kein Throw)', async () => {
+        const config = makeConfig();
+        const service = new FileService({
+            config,
+            database: makeMockDatabase(),
+            store: makeMockStore(),
+            processor: makeMockProcessor(),
+            watcher: makeMockWatcher()
+        });
+
+        await expect(service.listImages('docs/a.pdf')).resolves.toEqual([]);
+        await expect(service.resolveImageByHash('abc123')).resolves.toBeNull();
+    });
+
+    it('createProcessor() reicht images an DoclingProcessor durch', () => {
+        const config = {
+            dataDir: '/tmp/data',
+            storage: {
+                enabled: true,
+                root: '/tmp/storage',
+                concurrency: 1,
+                dummyDelaySec: 0,
+                retryDelaySec: 5,
+                maxRetries: 3,
+                maxFileSizeMb: 1024,
+                ignore: [],
+                processor: 'docling'
+            },
+            docling: {
+                url: 'http://docling:5001',
+                apiKey: 'dk-test',
+                timeoutSec: 300,
+                maxTokens: 512,
+                useMarkdownTables: true,
+                useMarkdownImages: false,
+                ocr: true
+            }
+        };
+        const images = makeImagesFake();
+        const service = new FileService({
+            config,
+            database: makeMockDatabase(),
+            store: makeMockStore(),
+            embeddings: { embed: async () => [0.1, 0.2] },
+            qdrant: { upsert: async () => {}, deleteBySource: async () => {} },
+            watcher: makeMockWatcher(),
+            images
+        });
+
+        expect(service.processor).toBeInstanceOf(DoclingProcessor);
+        expect(service.processor.images).toBe(images);
+    });
+});
+
 describe('FileService DB-Reconnect (Schritt 5)', () => {
     function makeReconnectConfig(dbOverrides = {}) {
         return {
@@ -598,7 +840,19 @@ describe('FileService DB-Reconnect (Schritt 5)', () => {
 
     function makeFailingDatabase({ failTimes = Infinity } = {}) {
         let connectCalls = 0;
+        const pool = {
+            query: () => Promise.resolve([{ affectedRows: 0 }]),
+            getConnection: () => Promise.resolve({
+                beginTransaction: () => Promise.resolve(),
+                query: () => Promise.resolve([{ affectedRows: 0 }]),
+                commit: () => Promise.resolve(),
+                rollback: () => Promise.resolve(),
+                release: () => {}
+            }),
+            end: () => Promise.resolve()
+        };
         const database = {
+            pool,
             connect: async () => {
                 connectCalls += 1;
                 if (connectCalls <= failTimes) throw new Error('ECONNREFUSED');
@@ -637,7 +891,8 @@ describe('FileService DB-Reconnect (Schritt 5)', () => {
         // refresh() nach erfolgreichem Reconnect → aktueller Stand im Snapshot.
         snap = await service.getSnapshot();
         expect(snap.store.connected).toBe(true);
-        expect(snap.files).toEqual(files);
+        expect(snap).not.toHaveProperty('files');
+        expect(snap.stats.files).toBe(files.length);
 
         await service.stop();
     });
@@ -720,14 +975,27 @@ describe('FileService DB-Reconnect (Schritt 5)', () => {
         await service.stop();
     });
 
-    it('Snapshot bleibt bei DB-Down verfügbar (list() schlägt fehl → files=[], connected=false)', async () => {
+    it('Snapshot bleibt bei DB-Down verfügbar (connected=false, stats.files=0, kein files[])', async () => {
         const config = makeReconnectConfig();
+        const pool = {
+            query: () => Promise.resolve([{ affectedRows: 0 }]),
+            getConnection: () => Promise.resolve({
+                beginTransaction: () => Promise.resolve(),
+                query: () => Promise.resolve([{ affectedRows: 0 }]),
+                commit: () => Promise.resolve(),
+                rollback: () => Promise.resolve(),
+                release: () => {}
+            }),
+            end: () => Promise.resolve()
+        };
         const database = {
+            pool,
             connect: async () => { throw new Error('ECONNREFUSED'); },
             close: () => Promise.resolve()
         };
         const store = {
-            list: async () => { throw new Error('ECONNREFUSED'); },
+            countFiltered: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+            listFiltered: () => Promise.resolve([]),
             upsert: () => Promise.resolve({})
         };
         const processor = makeMockProcessor();
@@ -738,9 +1006,167 @@ describe('FileService DB-Reconnect (Schritt 5)', () => {
         await service.start();
         const snap = await service.getSnapshot();
         expect(snap.store.connected).toBe(false);
-        expect(snap.files).toEqual([]);
+        expect(snap).not.toHaveProperty('files');
         expect(snap.stats.files).toBe(0);
+        // DB nicht verbunden → kein Count-Versuch (Guard)
+        expect(store.countFiltered).not.toHaveBeenCalled();
 
         await service.stop();
+    });
+});
+
+describe('FileService Diff-Broadcast (Phase 2)', () => {
+    function makeService({ config, store, extra = {} }) {
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        return new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher, ...extra });
+    }
+
+    it('_collectFileChanges: added/changed/removed korrekt (2 aufeinanderfolgende Listen)', async () => {
+        const config = makeConfig();
+        const a1 = makeEntry('a.txt');
+        const b1 = makeEntry('b.txt');
+        const a2 = makeEntry('a.txt', { size: 200, updatedAt: '2026-11-20T11:00:00.000Z' });
+        const c2 = makeEntry('c.txt');
+        const rounds = [[a1, b1], [a2, c2]];
+        let i = 0;
+        const store = {
+            listFiltered: () => Promise.resolve(rounds[i++]),
+            countFiltered: () => Promise.resolve(0),
+            upsert: () => Promise.resolve({})
+        };
+        const service = makeService({ config, store });
+
+        const first = await service._collectFileChanges();
+        expect(first.added.map((e) => e.path).sort()).toEqual(['a.txt', 'b.txt']);
+        expect(first.changed).toEqual([]);
+        expect(first.removed).toEqual([]);
+
+        const second = await service._collectFileChanges();
+        expect(second.added.map((e) => e.path)).toEqual(['c.txt']);
+        expect(second.changed.map((e) => e.path)).toEqual(['a.txt']);
+        expect(second.removed).toEqual(['b.txt']);
+    });
+
+    it('_collectFileChanges: identische Liste → keine Changes', async () => {
+        const config = makeConfig();
+        const store = {
+            listFiltered: () => Promise.resolve([makeEntry('a.txt')]),
+            countFiltered: () => Promise.resolve(1),
+            upsert: () => Promise.resolve({})
+        };
+        const service = makeService({ config, store });
+
+        const first = await service._collectFileChanges();
+        expect(first.added).toHaveLength(1);
+
+        const second = await service._collectFileChanges();
+        expect(second.added).toEqual([]);
+        expect(second.changed).toEqual([]);
+        expect(second.removed).toEqual([]);
+    });
+
+    it('_collectFileChanges: listFiltered bekommt die Whitelist aus der Config', async () => {
+        const config = makeConfig({ whitelist: ['**/*.md'] });
+        const store = {
+            listFiltered: vi.fn().mockResolvedValue([]),
+            countFiltered: () => Promise.resolve(0),
+            upsert: () => Promise.resolve({})
+        };
+        const service = makeService({ config, store });
+
+        await service._collectFileChanges();
+        expect(store.listFiltered).toHaveBeenCalledTimes(1);
+        expect(store.listFiltered).toHaveBeenCalledWith(['**/*.md']);
+    });
+
+    it('scheduleBroadcast: file → file:removed → update (Reihenfolge + Payloads)', async () => {
+        vi.useFakeTimers();
+        const config = makeConfig();
+        const a = makeEntry('a.txt');
+        const b = makeEntry('b.txt');
+        const aChanged = makeEntry('a.txt', { status: 'error', updatedAt: '2026-11-20T12:00:00.000Z' });
+        const c = makeEntry('c.txt');
+        const rounds = [[a, b], [aChanged, c]];
+        let i = 0;
+        const store = {
+            listFiltered: () => Promise.resolve(rounds[i++]),
+            countFiltered: () => Promise.resolve(2),
+            upsert: () => Promise.resolve({})
+        };
+        const service = makeService({ config, store, extra: { broadcastDebounceMs: 100 } });
+
+        const payloads = [];
+        service.addListener((p) => payloads.push(JSON.parse(p)));
+
+        // Runde 1: a + b neu.
+        await service.refresh();
+        await vi.advanceTimersByTimeAsync(100);
+        // Runde 2: a geändert, b entfernt, c neu.
+        await service.refresh();
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(payloads.map((p) => p.type)).toEqual([
+            'file', 'file', 'update',
+            'file', 'file', 'file:removed', 'update'
+        ]);
+        // Runde 1: beide added als file-Events, dann slim update
+        expect(payloads[0].data.path).toBe('a.txt');
+        expect(payloads[1].data.path).toBe('b.txt');
+        expect(payloads[2].data).toHaveProperty('ts');
+        expect(payloads[2].data).not.toHaveProperty('files');
+        // Runde 2: added (c) + changed (a) vor removed (b), dann update
+        expect(payloads[3].data.path).toBe('c.txt');
+        expect(payloads[4].data.path).toBe('a.txt');
+        expect(payloads[4].data.status).toBe('error');
+        expect(payloads[5].path).toBe('b.txt');
+        expect(payloads[6].data).toHaveProperty('ts');
+    });
+
+    it('listPage() delegiert an store.listPage mit Whitelist aus der Config', async () => {
+        const config = makeConfig({ whitelist: ['**/*.md'] });
+        const result = { items: [], total: 0, page: 1, pageSize: 20, sort: 'mtime', dir: 'desc' };
+        const store = {
+            listPage: vi.fn().mockResolvedValue(result),
+            countFiltered: () => Promise.resolve(0),
+            listFiltered: () => Promise.resolve([]),
+            upsert: () => Promise.resolve({})
+        };
+        const service = makeService({ config, store });
+
+        const res = await service.listPage({ page: 2, pageSize: 50, sort: 'size', dir: 'asc' });
+        expect(store.listPage).toHaveBeenCalledTimes(1);
+        expect(store.listPage).toHaveBeenCalledWith({
+            page: 2,
+            pageSize: 50,
+            sort: 'size',
+            dir: 'asc',
+            whitelist: ['**/*.md']
+        });
+        expect(res).toBe(result);
+    });
+
+    it('countFiltered schlägt fehl (DB verbunden) → stats.files=0, kein Crash, Error-Log', async () => {
+        const config = makeConfig();
+        const store = {
+            countFiltered: async () => { throw new Error('ECONNREFUSED'); },
+            listFiltered: () => Promise.resolve([]),
+            upsert: () => Promise.resolve({})
+        };
+        const logs = [];
+        const logger = {
+            log: () => {},
+            error: (label, ...args) => logs.push([label, ...args])
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher, logger });
+        service._storeConnected = true;
+
+        const snap = await service.buildSnapshot();
+        expect(snap.stats.files).toBe(0);
+        expect(logs.some((l) => l.slice(1).join(' ').includes('count failed'))).toBe(true);
     });
 });

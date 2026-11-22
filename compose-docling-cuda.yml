@@ -1,0 +1,34 @@
+
+services:
+  docling:
+    image: quay.io/docling-project/docling-serve-cu130:v1.37.0
+    container_name: rag-qdrant-mcp-docling
+    restart: unless-stopped
+
+    ports:
+      - "5001:5001"
+
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "true"
+      DOCLING_DEVICE: "cuda"
+      DOCLING_NUM_THREADS: "4"
+      DOCLING_PERF_PAGE_BATCH_SIZE: "16"
+      DOCLING_PERF_ELEMENTS_BATCH_SIZE: "32"
+
+    volumes:
+      - ./data/docling/cache:/root/.cache
+    
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s

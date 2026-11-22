@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Config } from '../Config.js';
 import { Logger } from '../Logger.js';
 import { Database } from '../Database.js';
-import { KNOWN_FIELDS, toDbDatetime, UPSERT_SQL } from '../Models/FileStore.js';
+import { toDbDatetime, UPSERT_SQL } from '../Models/FileStore.js';
 
 /** Batch-Größe: Zeilen pro Transaktion (Plan 8). */
 export const DEFAULT_BATCH_SIZE = 500;
@@ -32,17 +32,13 @@ export function loadFilesJson(filePath, logger) {
 }
 
 /**
- * Baut die SQL-Parameter für einen Entry (bekannte Felder → Spalten, Rest → `meta`-JSON).
+ * Baut die SQL-Parameter für einen Entry (Felder → Spalten).
  * Reihenfolge = Spalten-Reihenfolge in `UPSERT_SQL`.
  * @param {string} relPath
  * @param {object} entry
  * @returns {Array}
  */
 export function entryToParams(relPath, entry) {
-    const metaJson = {};
-    for (const [k, v] of Object.entries(entry)) {
-        if (!KNOWN_FIELDS.has(k)) metaJson[k] = v;
-    }
     return [
         relPath,
         entry.size ?? null,
@@ -51,8 +47,11 @@ export function entryToParams(relPath, entry) {
         entry.status ?? 'done',
         entry.lastEvent ?? null,
         toDbDatetime(entry.processedAt),
+        toDbDatetime(entry.startedAt),
+        toDbDatetime(entry.finishedAt),
         toDbDatetime(entry.deletedAt),
-        JSON.stringify(metaJson)
+        entry.chunkCount ?? null,
+        entry.processingDurationMs ?? null
     ];
 }
 

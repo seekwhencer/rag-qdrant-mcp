@@ -361,7 +361,48 @@ describe('FileQueue', () => {
         expect(() => queue.enqueue('a.txt', 'rename')).toThrow('invalid event');
     });
 
-    it('listPrioritized: processing > done > pending, jeweils neueste zuerst', async () => {
+    it('enqueue mit force: Job trägt force=true (Default: false)', () => {
+        const processor = makeProcessor();
+        const queue = new FileQueue({ config: baseConfig, processor });
+        queue.pause();
+
+        const normal = queue.enqueue('a.txt', 'create');
+        expect(normal.force).toBe(false);
+
+        const forced = queue.enqueue('b.txt', 'modify', { force: true });
+        expect(forced.force).toBe(true);
+
+        // latest-wins: force-Job ersetzt den pending-Job desselben Pfads
+        const replaced = queue.enqueue('b.txt', 'modify', { force: false });
+        expect(replaced.force).toBe(false);
+        expect(queue.list()).toHaveLength(2);
+    });
+
+    it('positionOf: 1-basiert, Enqueue-Reihenfolge, done-Jobs zählen NICHT mit', async () => {
+        const processor = makeProcessor();
+        const queue = new FileQueue({ config: baseConfig, processor });
+        queue.pause();
+
+        const jobA = queue.enqueue('a.txt', 'create');
+        const jobB = queue.enqueue('b.txt', 'create');
+        const jobC = queue.enqueue('c.txt', 'create');
+
+        // Alle pending → Position = Enqueue-Reihenfolge
+        expect(queue.positionOf(jobA.id)).toBe(1);
+        expect(queue.positionOf(jobB.id)).toBe(2);
+        expect(queue.positionOf(jobC.id)).toBe(3);
+
+        // jobA → done → zählt NICHT mehr mit
+        jobA.status = 'done';
+        expect(queue.positionOf(jobA.id)).toBeNull();
+        expect(queue.positionOf(jobB.id)).toBe(1);
+        expect(queue.positionOf(jobC.id)).toBe(2);
+
+        // Unbekannte ID → null
+        expect(queue.positionOf('unknown')).toBeNull();
+    });
+
+    it('listPrioritized: NUR pending + processing (processing zuerst, jeweils neueste zuerst)', async () => {
         let releaseB;
         const gateB = new Promise((r) => (releaseB = r));
         const processor = {
@@ -372,7 +413,7 @@ describe('FileQueue', () => {
         };
         const queue = new FileQueue({ config: baseConfig, processor });
 
-        queue.enqueue('a.txt', 'create'); // completes instantly → done
+        queue.enqueue('a.txt', 'create'); // completes instantly → done (NICHT gelistet)
         queue.enqueue('b.txt', 'create'); // delayed → processing
         queue.enqueue('c.txt', 'create'); // pending
         queue.enqueue('d.txt', 'create'); // pending
@@ -381,16 +422,17 @@ describe('FileQueue', () => {
         const byPath = Object.fromEntries(queue.list().map((j) => [j.path, j.status]));
         expect(byPath).toEqual({ 'a.txt': 'done', 'b.txt': 'processing', 'c.txt': 'pending', 'd.txt': 'pending' });
 
-        // processing zuerst, dann done, dann pending (neueste zuerst)
-        expect(queue.listPrioritized(10).map((j) => j.path)).toEqual(['b.txt', 'a.txt', 'd.txt', 'c.txt']);
+        // processing zuerst, dann pending, dann error, cancelled, done (neueste zuerst)
+        expect(queue.listPrioritized(10).map((j) => j.path)).toEqual(['b.txt', 'd.txt', 'c.txt', 'a.txt']);
+        expect(queue.listPrioritized(10).map((j) => j.status)).toEqual(['processing', 'pending', 'pending', 'done']);
     });
 
-    it('listPrioritized: Cap begrenzt die Liste, processing/done bleiben sichtbar', async () => {
+    it('listPrioritized: Cap begrenzt die Liste, processing zuerst, dann pending, error, cancelled, done', async () => {
         const processor = makeProcessor();
         const queue = new FileQueue({ config: baseConfig, processor });
         queue.pause();
 
-        // 5 pending + 1 done (manuell via Status-Setzen simuliert)
+        // 5 pending + 1 done + 1 error (manuell via Status-Setzen simuliert)
         queue.enqueue('p1.txt', 'create');
         queue.enqueue('p2.txt', 'create');
         queue.enqueue('p3.txt', 'create');
@@ -398,10 +440,12 @@ describe('FileQueue', () => {
         queue.enqueue('p5.txt', 'create');
         const doneJob = queue.enqueue('done.txt', 'create');
         doneJob.status = 'done';
+        const errJob = queue.enqueue('err.txt', 'create');
+        errJob.status = 'error';
 
-        // Cap=2: processing(0) + done(1) + pending(1) → done + neuestes pending
+        // Cap=2: processing(0) + pending(5) → neueste 2 pending; error/done danach
         const result = queue.listPrioritized(2);
-        expect(result.map((j) => j.path)).toEqual(['done.txt', 'p5.txt']);
-        expect(result.map((j) => j.status)).toEqual(['done', 'pending']);
+        expect(result.map((j) => j.path)).toEqual(['p5.txt', 'p4.txt']);
+        expect(result.map((j) => j.status)).toEqual(['pending', 'pending']);
     });
 });

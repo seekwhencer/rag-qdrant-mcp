@@ -25,9 +25,10 @@ class Router {
      * @param {LogService} logService - Log buffer / broadcast service
      * @param {Database} database - zentrale Database-Instanz (Pool-Eigentümer)
      * @param {DoclingService} [docling] - Docling service (docling-serve Status-Polling)
+     * @param {ImageStore} [imageStore] - ImageStore (Bilder: DB + Disk)
      * @param {Logger} [logger] - Logger instance
      */
-    constructor(config, search, httpServer, mcpService, logService, database, docling, logger) {
+    constructor(config, search, httpServer, mcpService, logService, database, docling, imageStore, logger) {
         this.search = search;
         this.config = config;
         this.mcpService = mcpService;
@@ -35,6 +36,7 @@ class Router {
         this.logService = logService;
         this.database = database;
         this.docling = docling;
+        this.imageStore = imageStore;
         this.label = '[Router]';
         this.logger = logger || { log: () => {}, error: () => {} };
 
@@ -87,6 +89,7 @@ class Router {
             database: this.database,
             qdrant: this.search?.qdrant,
             embeddings: this.search?.embeddings,
+            images: this.imageStore,
             logger: this.logger
         });
         this.filesWs = new FilesWebSocket(this.fileService, this.logger);
