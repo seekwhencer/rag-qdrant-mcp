@@ -29,9 +29,11 @@ A Node.js service that provides **RAG** (Retrieval-Augmented Generation) over a
 [Qdrant](https://qdrant.tech) vector database, exposed both as an HTTP API and as an
 [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server.
 
-- Vector search + LLM answers over the documents stored in Qdrant.
-- An MCP server over [Streamable HTTP](https://modelcontextprotocol.io/docs/concepts/transports#streamable-http-transport) at `/mcp`, exposing `ask` and `search` tools for use by AI assistants such as Claude Code, Cursor, or any MCP-compatible client.
-- A Vite + React web UI with a full settings panel (Server, Files, Qdrant, Embeddings, Chat, MCP, UI) served by the same Express server.
+- Vector search + LLM answers over the documents stored in Qdrant, with optional heuristic reranking and source citations.
+- An MCP server over [Streamable HTTP](https://modelcontextprotocol.io/docs/concepts/transports#streamable-http-transport) at `/mcp`, exposing `ask`, `search`, `get_collections`, `list_images` and `get_image` tools for use by AI assistants such as Claude Code, Cursor, or any MCP-compatible client.
+- A file pipeline that chunks documents via docling-serve, embeds them into Qdrant, and extracts images for on-demand retrieval.
+- A persistent, restart-safe processing queue backed by MariaDB with live progress logs.
+- A Vite + React web UI with a full settings panel (Server, Files, Database, Qdrant, Docling, Embeddings, Chat, Vision, MCP, Search, UI) served by the same Express server.
 
 ![Dashboard (dark)](.docs/screenshots/dashboard-dark.png)
 
@@ -77,6 +79,20 @@ instance for real file processing (chunking → embeddings → Qdrant), add the
 docker compose -f compose.yml -f compose-db.yml -f compose-docling.yml up --build
 ```
 
+For GPU-accelerated docling-serve (NVIDIA), use the CUDA overlays instead:
+
+```bash
+# single GPU (all VRAM to one docling-serve instance)
+docker compose -f compose.yml -f compose-db.yml -f compose-docling-cuda.yml up --build
+
+# multi-GPU: API + Redis + one worker per GPU (RQ job queue)
+docker compose -f compose.yml -f compose-db.yml -f compose-docling-cuda-worker.yml up --build
+```
+
+Both CUDA overlays require the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+on the host. The worker overlay pins one worker per GPU (`device_ids: ["0"]`,
+`["1"]`) and scales chunking across all GPUs.
+
 > **Note:** `docker compose up` without `-f compose-db.yml` is **not** a valid
 > operating mode — the app expects MariaDB and the file service will stay in its
 > reconnect loop until the database is reachable.
@@ -97,6 +113,8 @@ passed via `compose.yml` using a `.env` file:
 | `QDRANT_URL`       | Base URL of the Qdrant instance                                                                                       |
 | `QDRANT_PORT`      | Port of the Qdrant instance (default: `80`)                                                                           |
 | `QDRANT_COLLECTION`| Name of the Qdrant collection (default: `research`)                                                                   |
+| `QDRANT_RETRY_DELAY_SEC` | Wait time between Qdrant reconnect attempts, in seconds (default: `10`)                                  |
+| `QDRANT_MAX_RETRIES` | Max. consecutive Qdrant reconnect failures (`0` = unlimited, default: `0`)                                          |
 | `DOCLING_URL`      | Base URL of the docling-serve instance (e.g. `http://localhost:5001`)                                                 |
 | `DOCLING_API_KEY`  | API key for the docling-serve instance (never persisted to `config.json`)                                             |
 | `DOCLING_STATUS_POLL_INTERVAL_SEC` | How often the docling-serve instance status is polled, in seconds (default: `30`)                          |
@@ -105,6 +123,11 @@ passed via `compose.yml` using a `.env` file:
 | `DOCLING_USE_MARKDOWN_TABLES` | Embed tables as Markdown in chunks (`true`/`false`, default: `true`)                                   |
 | `DOCLING_USE_MARKDOWN_IMAGES` | Embed image references in chunks (`true`/`false`, default: `false`)                                    |
 | `DOCLING_OCR`          | Run OCR for bitmap content (`true`/`false`, default: `true`)                                               |
+| `DOCLING_EXTRACT_IMAGES` | Extract images from documents (`true`/`false`, default: `true`; see [Image Extraction](#image-extraction)) |
+| `DOCLING_IMAGES_SCALE`   | Scale factor for extracted images (default: `1.0`)                                                  |
+| `DOCLING_MIN_IMAGE_WIDTH` | Min. image width in px — smaller images are discarded (default: `100`)                                   |
+| `DOCLING_MIN_IMAGE_HEIGHT` | Min. image height in px — smaller images are discarded (default: `100`)                                  |
+| `DOCLING_MAX_IMAGES_PER_FILE` | Max. images kept per file (`0` = no cap, default: `50`)                                             |
 | `EMBEDDINGS_API`   | Embedding backend: `ollama` (default) posts to `{URL}/api/embed`, `openai` posts to `{URL}/embeddings`               |
 | `EMBEDDINGS_URL`   | Base URL of the embedding LLM host (e.g. `http://localhost:11434` for Ollama or `http://localhost:8080/v1` for llama.cpp) |
 | `EMBEDDINGS_HOST`  | Optional `Host` header sent with embedding requests (useful behind a reverse proxy)                                   |
@@ -116,6 +139,9 @@ passed via `compose.yml` using a `.env` file:
 | `VISION_API`       | Vision backend: `ollama` (default) posts to `{URL}/api/chat`, `openai` posts to `{URL}/chat/completions`             |
 | `VISION_URL`       | Base URL of the vision LLM host (same endpoint as chat)                                                               |
 | `VISION_MODEL`     | Vision model name                                                                                                     |
+| `SEARCH_RERANK_ENABLED` | Heuristic reranking of retrieved chunks (`true`/`false`, default: `true`; see [Search](#search-rerank--citations)) |
+| `SEARCH_RERANK_BOOST`   | Score boost per keyword hit in headings/captions (default: `0.05`)                                          |
+| `SEARCH_CITATION_ENABLED` | Append a source list to RAG answers (`true`/`false`, default: `true`)                                     |
 | `MCP_ENABLED`      | Enable the MCP server (`true` by default)                                                                             |
 | `MCP_PATH`         | MCP endpoint path (default: `/mcp`)                                                                                   |
 | `MCP_ALLOWED_HOSTS`| Comma-separated list of allowed hostnames for DNS rebinding protection (e.g. `localhost,127.0.0.1,[::1]`)             |
@@ -126,6 +152,9 @@ passed via `compose.yml` using a `.env` file:
 | `DB_PASSWORD`      | MariaDB password (required; never persisted to `config.json`)                                                         |
 | `DB_NAME`          | MariaDB database name (default: `ragqdrant`)                                                                          |
 | `DB_POOL_SIZE`     | Connection pool size (default: `5`)                                                                                   |
+| `DB_CONNECT_TIMEOUT_MS` | Connection timeout in milliseconds (default: `5000`)                                                        |
+| `DB_RETRY_DELAY_SEC` | Wait time between DB reconnect attempts, in seconds (default: `10`)                                                 |
+| `DB_MAX_RETRIES`   | Max. consecutive DB reconnect failures (`0` = unlimited, default: `0`)                                               |
 | `DB_ROOT_PASSWORD` | MariaDB root password (required for the `mariadb` Compose service)                                                    |
 
 The older `LLM_URL`, `LLM_API` and `MODEL_NAME` variables are still supported as
@@ -151,15 +180,25 @@ tombstones (`status='deleted'` + `deleted_at`), never removed. MariaDB is the
 - Drop files into the `storage/` folder (mounted at `/app/storage` in the
   container) to enqueue them. Files already present are picked up on startup via
   an initial scan.
+- The queue is **persistent**: jobs live in MariaDB (table `file_queue`) and
+  survive restarts — pending jobs are picked up again where they left off.
 - The queue is live in the web UI under `/files` (WebSocket updates, like the
-  Dashboard and Logs pages): stats, the queue table, and the mirrored file list.
-- You can pause/resume the queue, abort pending jobs, and remove individual
-  pending jobs from the UI.
+  Dashboard and Logs pages): stats, the queue table with per-job progress logs,
+  and the mirrored file list.
+- You can pause/resume the queue, abort pending jobs, remove individual pending
+  jobs, retry all errored jobs, and requeue a single file (force re-processing)
+  from the UI.
 - Failed jobs are retried automatically up to `STORAGE_MAX_RETRIES` times,
   waiting `STORAGE_RETRY_DELAY_SEC` seconds between attempts.
+- The file list is served **server-side paginated and sorted** from MariaDB
+  (`GET /api/files/list`, see [Endpoints](#endpoints)) — the WebSocket snapshot
+  is slim (stats + queue, no full file array) and the UI applies filters
+  (keyword, size, duration, status, last event) plus sorting and page size
+  (configurable under **Settings → UI**).
 
 | Variable                  | Description                                                                                     |
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
+| `STORAGE_ENABLED`         | Enable the file watcher + queue (`true`/`false`, default: `true`)                               |
 | `STORAGE_PROCESSOR`       | File processor: `docling` (default, real pipeline) or `dummy` (simulate only)                  |
 | `STORAGE_ROOT`            | Root folder watched by the file watcher (default: `./storage`, `/app/storage` in Docker)       |
 | `STORAGE_CONCURRENCY`     | Number of jobs processed in parallel (default: `1` = sequential)                                |
@@ -183,8 +222,11 @@ pipeline for every `create`/`modify` event:
 3. **Embeddings + indexing** — each chunk is embedded with the configured embedding
    model and upserted into the Qdrant collection (`QDRANT_COLLECTION`). Point IDs
    are deterministic per file + chunk text, so re-indexing is idempotent.
-4. **Bookkeeping** — the file entry in MariaDB is updated with `status='done'` and
-   the resulting `chunkCount`.
+4. **Image extraction** (optional, `DOCLING_EXTRACT_IMAGES`) — images are pulled
+   from the converted document, filtered by size, and stored on disk + in MariaDB
+   (see [Image Extraction](#image-extraction)).
+5. **Bookkeeping** — the file entry in MariaDB is updated with `status='done'` and
+   the resulting `chunkCount` and `imageCount`.
 
 `delete` events remove the file's chunks from Qdrant and keep a tombstone in
 MariaDB. Files larger than `STORAGE_MAX_FILE_SIZE_MB` (default `1024`) are skipped,
@@ -203,13 +245,59 @@ with a healthcheck and a persistent cache volume:
 docker compose -f compose.yml -f compose-db.yml -f compose-docling.yml up --build
 ```
 
+For GPU acceleration, use `compose-docling-cuda.yml` (single GPU) or
+`compose-docling-cuda-worker.yml` (API + Redis + one worker per GPU) instead —
+see [Installation](#installation-and-start-with-docker).
+
 Then set `DOCLING_URL=http://localhost:5001` in `.env` or the Settings UI
 (**Settings → Docling**). The dashboard shows the live docling-serve status
 (health, readiness, capabilities, version, memory).
 
+## Image Extraction
+
+When `DOCLING_EXTRACT_IMAGES` is enabled (default), the docling chunking request
+also returns the converted document with embedded images. The processor then:
+
+1. Extracts the images (PNG/JPEG) and discards anything smaller than
+   `DOCLING_MIN_IMAGE_WIDTH` × `DOCLING_MIN_IMAGE_HEIGHT` px (icons, noise).
+2. Caps the number of images per file at `DOCLING_MAX_IMAGES_PER_FILE`.
+3. Stores the binaries on disk under `data/images/<fileHash>/<image_name>`
+   (`fileHash` = SHA-256 of the file path) and the metadata (hash, page, caption,
+   size, dimensions) in MariaDB (table `file_images`).
+
+Images are addressed **by hash only** (SHA-256 of `file_path` + image name) —
+never by path. They are available through:
+
+- **MCP** — `list_images(source)` lists a file's images, `get_image(hash)`
+  returns one as an image resource (visible to vision models).
+- **REST** — `GET /api/files/images?path=…` and
+  `GET /api/files/images/data?hash=…` (binary download).
+- **Web UI** — the Files page shows the image count per file.
+
+Deleting a file removes its images from disk and database.
+
+## Search (Rerank + Citations)
+
+On top of the vector search, the RAG pipeline applies two optional, config-driven
+steps (Settings UI: **Settings → Search**, runtime — no restart required):
+
+- **Heuristic reranking** (`SEARCH_RERANK_ENABLED`, default `true`) — chunks whose
+  headings or image captions contain query keywords get a score boost of
+  `SEARCH_RERANK_BOOST` (default `0.05`) per hit and are re-sorted before the LLM
+  sees them. No extra model call.
+- **Citations** (`SEARCH_CITATION_ENABLED`, default `true`) — the answer is
+  appended with a `Quellen:` list built from the chunk metadata
+  (`path · S. <page> · <heading>`). In the streaming endpoint this arrives as a
+  separate `citations` SSE event.
+
+The `search` MCP tool and `POST /search` also accept optional chunk-metadata
+filters: `source` (file path), `heading`, and `page`.
+
 ## Database (MariaDB)
 
-MariaDB is the **required** store backend for the file metadata (table `files`).
+MariaDB is the **required** store backend for the file metadata (table `files`),
+the persistent processing queue (table `file_queue`) and the extracted image
+metadata (table `file_images`).
 There is **no JSON fallback** and **no driver switch** — if the database is not
 reachable, the file service stays in its reconnect loop (backoff `DB_RETRY_DELAY_SEC`,
 max `DB_MAX_RETRIES`; `0` = unlimited) and the snapshot reports
@@ -272,10 +360,13 @@ save means "unchanged".
 
 ### Tools
 
-| Tool     | Description                                                                                              |
-| -------- | -------------------------------------------------------------------------------------------------------- |
-| `ask`    | Answers a question using RAG (vector search in Qdrant + chat LLM). Takes a `question` string argument.   |
-| `search` | Searches the indexed documents with vector search in Qdrant. Returns raw chunks with scores and metadata. Takes a `question` string argument. |
+| Tool              | Description                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `ask`             | Answers a question using RAG (vector search in Qdrant + chat LLM). Takes a `question` string argument.   |
+| `search`          | Searches the indexed documents with vector search in Qdrant. Returns raw chunks with scores and metadata. Takes a `question` string argument plus optional filters `source` (file path), `heading`, `page`. |
+| `get_collections` | Lists all Qdrant collections with name, point count and vector distance. No arguments.                  |
+| `list_images`     | Lists the images extracted from a file (hash, page, caption, size). Takes a `source` (file path) argument. |
+| `get_image`       | Returns one extracted image as an image resource (visible to vision models). Takes a `hash` argument (from `list_images`). |
 
 ### Example usage
 
@@ -338,7 +429,10 @@ node index.js
 
 - The service ships a Vite + React (19) web UI in `frontend/` with a full settings
   panel (Server, Files, Database, Qdrant, Docling, Embeddings, Chat, Vision, MCP,
-  UI) and an About page.
+  Search, UI) and an About page.
+- The Files page shows the live queue with per-job progress logs, and a
+  filterable, sortable, paginated file list (server-side) with per-file image
+  counts.
 - The Express server serves the UI transparently: in development it runs the Vite
   dev server as middleware (hot reload), in production it serves the built files
   from `frontend/dist` with a SPA fallback (`server/src/Router/FrontendRouter.js`).
@@ -398,8 +492,9 @@ on the indexed documents. Returns `404` if no answer could be generated.
 
 Streams the RAG answer as Server-Sent Events. Accepts a JSON body with a `question`
 field. Yields events of type `status` (embedding/search/thinking phases), `thinking`
-(reasoning tokens), `answer` (content tokens), `empty` (no results), `done`
-(completion), and `error`. Useful for displaying progressive answers in the frontend.
+(reasoning tokens), `answer` (content tokens), `citations` (source list, when
+enabled), `empty` (no results), `done` (completion), and `error`. Useful for
+displaying progressive answers in the frontend.
 
 ### `GET /health`
 
@@ -407,11 +502,32 @@ Returns the service status: `{ "status": "ok" }`.
 
 ### `GET /api/settings`
 
-Returns the current settings object (App, Qdrant, Embeddings, Chat, MCP) plus the
-`envLocked` map describing which fields are pinned by environment variables.
+Returns the current settings object (Server, Qdrant, Embeddings, Chat, Vision,
+MCP, Storage, Database, Docling, Search) plus the `envLocked` map describing
+which fields are pinned by environment variables.
 
 ### `PUT /api/settings`
 
 Applies a partial settings patch. Returns `{ applied, restartRequired }`. Env-locked
 fields are ignored (the environment variable always wins).
+
+### Files API
+
+| Endpoint | Description |
+| -------- | ----------- |
+| `GET /api/files` | Slim snapshot: stats, queue, store status (no full file list). |
+| `GET /api/files/list` | Server-side paginated + sorted file list. Query params: `page` (≥1), `pageSize` (`10`/`20`/`50`/`100`/`0`=all), `sort` (`path`/`size`/`duration`/`mtime`/`finishedAt`/`status`/`lastEvent`), `dir` (`asc`/`desc`), plus optional filters `q` (keyword), `sizeMin`/`sizeMax` (bytes), `durationMin`/`durationMax` (ms), `status` (comma-separated), `lastEvent`. |
+| `GET /api/files/detail?path=…` | Full detail for one file. |
+| `GET /api/files/images?path=…` | Images extracted from a file (see [Image Extraction](#image-extraction)). |
+| `GET /api/files/images/data?hash=…` | Binary download of one image. |
+| `POST /api/files/queue/pause` | Pause the queue (active jobs finish). |
+| `POST /api/files/queue/resume` | Resume the queue. |
+| `POST /api/files/queue/abort` | Abort all pending jobs. |
+| `POST /api/files/queue/retry-errored` | Reset all errored jobs to pending. |
+| `POST /api/files/requeue` | Requeue one file for (re-)processing. Body: `{ "path": "…" }`. |
+| `DELETE /api/files/queue/:jobId` | Remove one pending job. |
+
+The `/files` WebSocket endpoint pushes `snapshot` (on connect), `update` (slim
+snapshot on change), `file` (single-file upsert), `file:removed`, and `progress`
+(per-job progress line) events.
 
