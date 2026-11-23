@@ -253,6 +253,7 @@ describe('Config storage group', () => {
     it('uses storage defaults when no config.json and no env overrides are present', () => {
         const config = new Config({ CONFIG_PATH: missingPath() });
         expect(config.storage.enabled).toBe(true);
+        expect(config.storage.startOnServerStart).toBe(false);
         expect(config.storage.root).toBe('./storage');
         expect(config.storage.concurrency).toBe(1);
         expect(config.storage.dummyDelaySec).toBe(2);
@@ -261,6 +262,21 @@ describe('Config storage group', () => {
         expect(config.storage.maxFileSizeMb).toBe(1024);
         expect(config.storage.ignore).toEqual(['**/.git/**', '**/node_modules/**']);
         expect(config.storage.whitelist).toEqual([]);
+    });
+
+    it('lets STORAGE_START_ON_SERVER_START override storage.startOnServerStart and locks it in the UI', () => {
+        const config = new Config({ CONFIG_PATH: missingPath(), STORAGE_START_ON_SERVER_START: 'true' });
+        expect(config.storage.startOnServerStart).toBe(true);
+        expect(config.getSettings().envLocked.storage.startOnServerStart).toBe('STORAGE_START_ON_SERVER_START');
+    });
+
+    it('validateSettings rejects a non-boolean storage.startOnServerStart', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, storage: { ...base.storage, startOnServerStart: 'yes' } })
+            .some((e) => e.includes('storage.startOnServerStart'))).toBe(true);
+        expect(config.validateSettings({ ...base, storage: { ...base.storage, startOnServerStart: 1 } })
+            .some((e) => e.includes('storage.startOnServerStart'))).toBe(true);
     });
 
     it('lets env vars override storage values', () => {
@@ -318,6 +334,7 @@ describe('Config storage group', () => {
                 retryDelaySec: 5,
                 maxRetries: 3,
                 maxFileSizeMb: 1024,
+                startOnServerStart: false,
                 ignore: ['**/.git/**', '**/node_modules/**'],
                 whitelist: []
             });

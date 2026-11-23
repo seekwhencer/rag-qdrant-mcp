@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { FileStore } from '../Models/FileStore.js';
 import { FileQueueStore } from '../Models/FileQueueStore.js';
 import { DummyProcessor } from './File/FileProcessor.js';
@@ -117,6 +118,10 @@ class FileService {
         this._storeReconnectTimer = null;
         this._storeConnecting = false;
         this._storeStopped = false;
+        // Einmaliger Startup-Reset (processing → pending/paused): läuft nur beim
+        // ERSTEN erfolgreichen DB-Connect, NICHT bei späteren Reconnects (dort
+        // würden legitime processing-Jobs überschrieben).
+        this._storeStartupResetDone = false;
         // Sync-Lock: serialisiert die Queue-DB-Syncs (verhindert Deadlocks bei
         // konkurrierenden Transaktionen).
         this._syncLock = Promise.resolve();
@@ -183,6 +188,13 @@ class FileService {
         this.queue.on('progress', this._progressHandler);
 
         if (this.config.storage.enabled) {
+            // Queue beim Server-Start pausiert starten, wenn `startOnServerStart`
+            // aus ist (Default). Der Watcher läuft trotzdem (Initial-Scan + neue
+            // Files landen in der Queue als pending), aber der Dispatcher
+            // verarbeitet nichts, bis der User per Button (Resume) startet.
+            if (!this.config.storage.startOnServerStart) {
+                this.queue.pause();
+            }
             this.startWatcher();
         }
 
@@ -229,6 +241,26 @@ class FileService {
                     await this._syncQueueToDb();
                 } catch (err) {
                     this.logger.error(this.label, `queue sync after DB-connect failed: ${err.message}`);
+                }
+                // Einmaliger Startup-Reset: nach dem Neustart dürfen keine
+                // processing-Zeilen mehr hängen (files → pending, file_queue →
+                // paused). Nur beim ERSTEN Connect — bei Reconnects würden
+                // legitime processing-Jobs überschrieben.
+                if (!this._storeStartupResetDone) {
+                    this._storeStartupResetDone = true;
+                    try {
+                        await this._resetProcessingOnStartup();
+                    } catch (err) {
+                        this.logger.error(this.label, `startup reset failed: ${err.message}`);
+                    }
+                    // Reconciliation: Files, die nicht mehr auf Disk existieren,
+                    // als `deleted` markieren (Delete-Jobs, die beim Neustart
+                    // verloren gingen, werden hier nachgeholt).
+                    try {
+                        await this._reconcileDeletedFiles();
+                    } catch (err) {
+                        this.logger.error(this.label, `reconcile failed: ${err.message}`);
+                    }
                 }
                 try {
                     await this.refresh();
@@ -722,6 +754,36 @@ class FileService {
                 error: job.error || undefined
             });
         }
+        // files-Zeile auf den Job-Status setzen (pending/processing), damit die
+        // UI den aktuellen Zustand sieht. Der Processor schreibt nur den
+        // Terminal-Status (done/skipped/deleted); ohne diesen Schritt bleibt die
+        // files-Zeile im alten Status (z. B. 'done') während der Job wartet/läuft.
+        if (type === 'enqueue' || type === 'retry') {
+            this._markFileStatus(job, 'pending').catch((err) => {
+                this.logger.error(this.label, `mark file status failed: ${err.message}`);
+            });
+        } else if (type === 'start') {
+            this._markFileStatus(job, 'processing').catch((err) => {
+                this.logger.error(this.label, `mark file status failed: ${err.message}`);
+            });
+        } else if (type === 'retry-errored') {
+            // Batch: alle jetzt-pending Jobs auf 'pending' setzen.
+            for (const j of this.queue.list()) {
+                if (j.status === 'pending') {
+                    this._markFileStatus(j, 'pending').catch((err) => {
+                        this.logger.error(this.label, `mark file status failed: ${err.message}`);
+                    });
+                }
+            }
+        }
+        // Job endgültig fehlgeschlagen → files-Zeile auf status 'error' setzen.
+        // Der Processor macht bei Fehler KEINEN Store-Update (nur Success-Pfad) →
+        // ohne diesen Schritt bleibt die files-Zeile im alten Status (z. B. 'done').
+        if (type === 'error') {
+            this._markFileError(job).catch((err) => {
+                this.logger.error(this.label, `mark file error failed: ${err.message}`);
+            });
+        }
         // Queue in der DB synchronisieren (fire-and-forget mit Catch).
         this._syncQueueToDb().catch((err) => {
             this.logger.error(this.label, `queue sync failed: ${err.message}`);
@@ -730,6 +792,131 @@ class FileService {
         this.refresh().catch((err) => {
             this.logger.error(this.label, `refresh failed: ${err.message}`);
         });
+    }
+
+    /**
+     * Setzt die files-Zeile eines endgültig fehlgeschlagenen Jobs auf status 'error'.
+     * Der Processor aktualisiert die files-Tabelle nur im Success-Pfad; bei Fehler
+     * würde die Zeile sonst im alten Status verharren. Merge-Semantik von
+     * `store.upsert` erhält die übrigen Felder (size/mtime/chunkCount/…).
+     * @param {object} job
+     * @returns {Promise<void>}
+     */
+    async _markFileError(job) {
+        if (!this._storeConnected) return; // DB down → kein Update (kein Crash)
+        await this.store.upsert(job.path, {
+            status: 'error',
+            finishedAt: job.finishedAt || new Date().toISOString()
+        });
+    }
+
+    /**
+     * Setzt die files-Zeile eines Jobs auf den angegebenen Status (pending/processing).
+     * - delete-Events werden übersprungen (Processor setzt 'deleted').
+     * - `processing` → `startedAt` aus dem Job, `finishedAt`/`processedAt` zurücksetzen.
+     * - `pending`    → `startedAt`/`finishedAt`/`processedAt` zurücksetzen.
+     * Merge-Semantik von `store.upsert` erhält die übrigen Felder (size/mtime/…).
+     * @param {object} job
+     * @param {'pending'|'processing'} status
+     * @returns {Promise<void>}
+     */
+    async _markFileStatus(job, status) {
+        if (!this._storeConnected) return; // DB down → kein Update (kein Crash)
+        if (job.event === 'delete') return; // delete-Events: Processor setzt 'deleted'
+        const meta = { status, lastEvent: job.event };
+        if (status === 'processing') {
+            meta.startedAt = job.startedAt || new Date().toISOString();
+        } else {
+            meta.startedAt = null;
+        }
+        meta.finishedAt = null;
+        meta.processedAt = null;
+        // Datei existiert wieder (create/modify) → altes Tombstone entfernen.
+        meta.deletedAt = null;
+        await this.store.upsert(job.path, meta);
+    }
+
+    /**
+     * Einmaliger Startup-Reset (nur beim ersten erfolgreichen DB-Connect):
+     * - `files`:      alle `processing`-Zeilen → `pending`
+     * - `file_queue`: alle `processing`-Jobs  → `paused`
+     *
+     * Hintergrund: Ein Server-Neustart tötet laufende Jobs. Ohne diesen Reset
+     * würden die zugehörigen Zeilen für immer auf `processing` hängen bleiben
+     * (der asynchrone Initial-Scan kann am DB-Connect vorbeilaufen und den
+     * Status-Reset überspringen). Der Reset ist deterministisch und unabhängig
+     * vom Scan-Timing.
+     * @returns {Promise<void>}
+     */
+    async _resetProcessingOnStartup() {
+        const filesReset = await this.store.setProcessingToPending();
+        const queueReset = await this.queueStore.setProcessingToPaused();
+        if (filesReset > 0 || queueReset > 0) {
+            this.logger.log(this.label, 'Startup-Reset (processing → pending/paused)', {
+                files: filesReset,
+                queue: queueReset
+            });
+        }
+    }
+
+    /**
+     * Einmalige Reconciliation (nur beim ersten erfolgreichen DB-Connect):
+     * Dateien, die in der `files`-Tabelle einen aktiven Status haben
+     * (pending/processing/done/skipped) aber NICHT mehr auf Disk existieren,
+     * werden als `deleted` markiert (Tombstone) + Qdrant/Bilder aufgeräumt.
+     *
+     * Hintergrund: Ein Server-Neustart tötet die In-Memory-Queue. Delete-Jobs,
+     * die noch pending waren, gehen verloren. Der Initial-Scan sieht die
+     * gelöschten Files nicht mehr (sie existieren nicht auf Disk) → die
+     * `files`-Zeilen würden für immer auf `pending`/`done` hängen bleiben.
+     * Diese Reconciliation stellt deterministisch sicher, dass alle Files, die
+     * nicht auf Disk existieren, den Status `deleted` erhalten.
+     * @returns {Promise<void>}
+     */
+    async _reconcileDeletedFiles() {
+        if (!this._storeConnected) return;
+        // Auf den Initial-Scan warten (alle vorhandenen Files wurden gesehen),
+        // damit wir keine Files fälschlich als fehlend markieren.
+        if (this._watcherActive && typeof this.watcher.whenReady === 'function') {
+            try {
+                await this.watcher.whenReady();
+            } catch { /* ignore */ }
+        }
+        const allFiles = await this.store.list();
+        const root = this.config.storage.root;
+        let reconciled = 0;
+        for (const file of allFiles) {
+            if (file.status === 'deleted') continue;
+            const absPath = join(root, file.path);
+            if (existsSync(absPath)) continue; // Datei existiert → kein Action
+            // Datei fehlt auf Disk → Qdrant + Bilder aufräumen + Tombstone setzen.
+            try {
+                await this.qdrant?.deleteBySource(file.path);
+            } catch (err) {
+                this.logger.error(this.label, `reconcile: Qdrant-Cleanup fehlgeschlagen für ${file.path}`, { error: err.message });
+            }
+            try {
+                await this.images?.deleteByFile(file.path);
+            } catch (err) {
+                this.logger.error(this.label, `reconcile: Bild-Cleanup fehlgeschlagen für ${file.path}`, { error: err.message });
+            }
+            await this.store.upsert(file.path, {
+                status: 'deleted',
+                deletedAt: new Date().toISOString(),
+                lastEvent: 'delete',
+                processedAt: null,
+                startedAt: null,
+                finishedAt: null,
+                chunkCount: null,
+                processingDurationMs: null,
+                imageCount: null
+            });
+            reconciled++;
+        }
+        if (reconciled > 0) {
+            this.logger.log(this.label, 'Reconciliation: fehlende Files als deleted markiert', { reconciled });
+            await this.refresh();
+        }
     }
 
     /**

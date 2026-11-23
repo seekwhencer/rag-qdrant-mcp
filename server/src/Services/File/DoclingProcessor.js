@@ -79,16 +79,16 @@ class DoclingProcessor extends FileProcessor {
      */
     async process(job, signal, progress) {
         const startedAt = new Date().toISOString();
-        if (job.event === 'delete') return this.processDelete(job, signal, progress, { startedAt });
+        if (job.event === 'delete') return this.processDelete(job, signal, progress);
         return this.processUpsert(job, signal, progress, { startedAt });
     }
 
     /** delete: Chunks aus Qdrant entfernen + Bilder löschen (optional) + Tombstone (geerbt). */
-    async processDelete(job, signal, progress, { startedAt } = {}) {
+    async processDelete(job, signal, progress) {
         progress?.('Chunks aus Qdrant entfernen…');
         await this.qdrant.deleteBySource(job.path);
         await this.images?.deleteByFile(job.path);
-        const entry = await this.markDeleted(job, { startedAt, finishedAt: new Date().toISOString() });
+        const entry = await this.markDeleted(job);
         progress?.('Tombstone gesetzt');
         this.logger.log(this.label, 'File gelöscht (Docling)', { path: job.path });
         return { status: 'deleted', path: job.path, event: job.event, size: null, entry };
@@ -102,7 +102,7 @@ class DoclingProcessor extends FileProcessor {
         try {
             stats = await stat(this.resolvePath(job));
         } catch (err) {
-            if (err.code === 'ENOENT') return this.processDelete(job, signal, progress, { startedAt });
+            if (err.code === 'ENOENT') return this.processDelete(job, signal, progress);
             throw err;
         }
 

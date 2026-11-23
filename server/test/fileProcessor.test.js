@@ -136,6 +136,10 @@ describe('DummyProcessor', () => {
         const entry = await store.get('a.txt');
         expect(entry.status).toBe('deleted');
         expect(entry.deletedAt).toBeTruthy();
+        // Processing-Daten werden zurückgesetzt (Datei existiert nicht mehr)
+        expect(entry.processedAt).toBeNull();
+        expect(entry.startedAt).toBeNull();
+        expect(entry.finishedAt).toBeNull();
         expect(await store.list()).toHaveLength(1);
     });
 

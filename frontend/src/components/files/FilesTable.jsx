@@ -34,6 +34,10 @@ const SORTABLE_COLUMNS = [
 /** Erlaubte Seitenlängen (0 = alle). */
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 0];
 
+/** Debounce für den Refetch der File-Liste (ms): viele neue/entfernte Files
+ *  (z. B. Copy/Extract) → ein einziger Refetch statt Dauerfeuer pro File. */
+const REFETCH_DEBOUNCE_MS = 200;
+
 /**
  * Detail-Zeile (aufgeklappt). Memoisiert: rendert nur, wenn detail/loading/error
  * der eigenen Datei sich ändern.
@@ -215,6 +219,24 @@ export default function FilesTable() {
   /** Manueller Refetch-Trigger (z. B. Backfill nach `file:removed`). */
   const refetch = useCallback(() => setReloadKey((k) => k + 1), []);
 
+  // Debounced Refetch: mehrere File-Events (Copy/Extract) → ein einziger
+  // Refetch (Trailing-Debounce: feuert 200 ms nach dem letzten Event).
+  const refetchTimerRef = useRef(null);
+  const scheduleRefetch = useCallback(() => {
+    if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
+    refetchTimerRef.current = setTimeout(() => {
+      refetchTimerRef.current = null;
+      refetch();
+    }, REFETCH_DEBOUNCE_MS);
+  }, [refetch]);
+  // Timer bei Unmount räumen (kein Refetch nach dem Aufräumen).
+  useEffect(
+    () => () => {
+      if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
+    },
+    []
+  );
+
   // Liste laden (server-seitig sortiert + paginiert + gefiltert).
   // WICHTIG: `items` wird NICHT gecleart → alte Zeilen bleiben sichtbar, bis
   // die neuen ankommen (kein Blitzen beim Page-/Sort-/Filter-Wechsel).
@@ -242,6 +264,32 @@ export default function FilesTable() {
     };
   }, [page, pageSize, sort, dir, filter, reloadKey]);
 
+  /**
+   * Detail-Daten einer Datei laden (On-Demand). Stabil (useCallback + Refs) →
+   * memoisierte Zeilen bleiben referenziell gleich.
+   */
+  const loadDetail = useCallback(async (path) => {
+    if (loadingPathsRef.current.has(path)) return;
+    setLoadingPaths((prev) => new Set(prev).add(path));
+    setErrorPaths((prev) => {
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+    try {
+      const detail = await getFileDetail(path);
+      setDetails((prev) => ({ ...prev, [path]: detail }));
+    } catch {
+      setErrorPaths((prev) => new Set(prev).add(path));
+    } finally {
+      setLoadingPaths((prev) => {
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+    }
+  }, []);
+
   // WS-Single-File-Events (einmalig abonniert).
   useEffect(
     () =>
@@ -249,18 +297,39 @@ export default function FilesTable() {
         if (evt.type === 'upsert') {
           const cur = itemsRef.current;
           const idx = cur.findIndex((i) => i.path === evt.entry.path);
-          if (idx === -1) return; // NICHT auf dieser Seite → ignorieren (A4)
+          if (idx === -1) {
+            // Neue/geänderte Datei NICHT auf dieser Seite → debounced Refetch,
+            // sonst würde sie nie erscheinen. Bei vielen Files (Copy/Extract)
+            // feuert das nur EINMAL (Debounce), nicht pro File.
+            scheduleRefetch();
+            return;
+          }
           const next = [...cur];
           next[idx] = evt.entry; // Zeile ersetzen
           setItems(next);
+          // Detail-Cache: Datei hat sich geändert (z. B. neu verarbeitet) →
+          // Cache ist stale. Zeile offen → sofort frische Daten laden;
+          // sonst Cache verwerfen (nächstes Aufklappen lädt neu).
+          const cached = detailsRef.current[evt.entry.path];
+          if (cached && cached.updatedAt !== evt.entry.updatedAt) {
+            if (expandedRef.current.has(evt.entry.path)) {
+              loadDetail(evt.entry.path);
+            } else {
+              setDetails((prev) => {
+                const n = { ...prev };
+                delete n[evt.entry.path];
+                return n;
+              });
+            }
+          }
         } else if (evt.type === 'removed') {
           const cur = itemsRef.current;
           if (!cur.some((i) => i.path === evt.path)) return; // nicht hier → ignorieren
           setItems(cur.filter((i) => i.path !== evt.path)); // Zeile entfernen
-          refetch(); // Seite neu laden (Backfill)
+          scheduleRefetch(); // Seite neu laden (Backfill, debounced)
         }
       }),
-    [refetch]
+    [scheduleRefetch, loadDetail]
   );
 
   /** Spaltenkopf-Klick: neue Spalte → sort + dir=desc; aktive Spalte → dir toggeln. Immer Seite 1. */
@@ -291,40 +360,30 @@ export default function FilesTable() {
   }, []);
 
   /**
-   * Zeile auf-/zuklappen. Beim ersten Aufklappen werden die Detail-Daten
-   * On-Demand geladen (einmalig gecacht — erneutes Aufklappen lädt nicht neu).
+   * Zeile auf-/zuklappen. Beim Aufklappen werden die Detail-Daten On-Demand
+   * geladen — aber nur, wenn der Cache fehlt oder STALE ist (Datei wurde
+   * zwischenzeitlich geändert, z. B. neu verarbeitet → `updatedAt` weicht ab).
+   * Unveränderte Dateien nutzen den Cache (kein unnötiger Request).
    * Stabil (useCallback + Refs) → memoisierte Zeilen bleiben referenziell gleich.
    */
-  const handleToggleExpand = useCallback(async (path) => {
-    const willExpand = !expandedRef.current.has(path);
-    setExpandedPaths((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-
-    if (!willExpand || detailsRef.current[path] || loadingPathsRef.current.has(path)) return;
-
-    setLoadingPaths((prev) => new Set(prev).add(path));
-    setErrorPaths((prev) => {
-      const next = new Set(prev);
-      next.delete(path);
-      return next;
-    });
-    try {
-      const detail = await getFileDetail(path);
-      setDetails((prev) => ({ ...prev, [path]: detail }));
-    } catch {
-      setErrorPaths((prev) => new Set(prev).add(path));
-    } finally {
-      setLoadingPaths((prev) => {
+  const handleToggleExpand = useCallback(
+    (path) => {
+      const willExpand = !expandedRef.current.has(path);
+      setExpandedPaths((prev) => {
         const next = new Set(prev);
-        next.delete(path);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
         return next;
       });
-    }
-  }, []);
+
+      if (!willExpand) return;
+      const cached = detailsRef.current[path];
+      const entry = itemsRef.current.find((i) => i.path === path);
+      const stale = !cached || (entry && cached.updatedAt !== entry.updatedAt);
+      if (stale) loadDetail(path);
+    },
+    [loadDetail]
+  );
 
   const pageCount = pageSize === 0 ? 1 : Math.max(1, Math.ceil(total / pageSize));
 

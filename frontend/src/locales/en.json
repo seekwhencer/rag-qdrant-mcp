@@ -177,7 +177,9 @@
       "error": "Error",
       "cancelled": "Cancelled",
       "deleted": "Deleted",
-      "skipped": "Skipped"
+      "skipped": "Skipped",
+      "paused": "Paused",
+      "aborted": "Aborted"
     },
     "empty": {
       "queue": "No jobs in the queue.",
@@ -336,6 +338,8 @@
       "title": "File management",
       "enabled": "Enabled",
       "enabledHint": "Watches the storage folder and processes changes.",
+      "startOnServerStart": "Start queue on server start",
+      "startOnServerStartHint": "When enabled, the processing queue starts automatically on server start. When disabled, the queue starts paused and you start it via the button in the Files section. Takes effect on the next server start.",
       "processor": "Processor",
       "processorHint": "docling = chunking + embeddings + Qdrant. dummy = simulate only (test). Falls back to dummy automatically when docling.url is empty.",
       "root": "Root folder",

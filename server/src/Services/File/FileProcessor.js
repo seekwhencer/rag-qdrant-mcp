@@ -57,18 +57,25 @@ class FileProcessor {
 
     /**
      * Setzt ein Tombstone (delete-Event / ENOENT-Race).
+     * Die Processing-Daten (processedAt/startedAt/finishedAt/chunkCount/
+     * processingDurationMs/imageCount) werden zurückgesetzt (NULL): die Datei
+     * existiert nicht mehr, daher sind diese Werte ungültig. `deletedAt` bleibt
+     * als Zeitpunkt des Löschens erhalten.
      * @param {object} job
-     * @param {{startedAt?: string, finishedAt?: string}} [timing] - optionale Processing-Zeiten
      * @returns {Promise<object>} der Store-Eintrag
      */
-    async markDeleted(job, { startedAt, finishedAt } = {}) {
+    async markDeleted(job) {
         const meta = {
             status: 'deleted',
             deletedAt: new Date().toISOString(),
-            lastEvent: 'delete'
+            lastEvent: 'delete',
+            processedAt: null,
+            startedAt: null,
+            finishedAt: null,
+            chunkCount: null,
+            processingDurationMs: null,
+            imageCount: null
         };
-        if (startedAt) meta.startedAt = startedAt;
-        if (finishedAt) meta.finishedAt = finishedAt;
         return this.store.upsert(job.path, meta);
     }
 }
@@ -106,7 +113,7 @@ class DummyProcessor extends FileProcessor {
         }
 
         if (job.event === 'delete') {
-            const entry = await this.markDeleted(job, { startedAt, finishedAt: new Date().toISOString() });
+            const entry = await this.markDeleted(job);
             progress?.('Tombstone gesetzt');
             this.logger.log(this.label, 'Tombstone gesetzt (delete)', { path: job.path });
             return { status: 'deleted', path: job.path, event: job.event, size: null, entry };
@@ -118,7 +125,7 @@ class DummyProcessor extends FileProcessor {
         } catch (err) {
             if (err.code === 'ENOENT') {
                 // Race: File während Processing gelöscht → wie delete behandeln
-                const entry = await this.markDeleted(job, { startedAt, finishedAt: new Date().toISOString() });
+                const entry = await this.markDeleted(job);
                 progress?.('File während Processing gelöscht → Tombstone');
                 this.logger.log(this.label, 'File während Processing gelöscht (ENOENT) → Tombstone', { path: job.path });
                 return { status: 'deleted', path: job.path, event: job.event, size: null, entry };

@@ -529,7 +529,8 @@ describe('FileService', () => {
     });
 
     it('Processing-Events (start/done) in das Log-System', async () => {
-        const config = makeConfig();
+        // startOnServerStart=true → Queue NICHT pausiert → Dispatcher startet den Job.
+        const config = makeConfig({ startOnServerStart: true });
         const store = makeMockStore();
         const processor = makeMockProcessor();
         const queue = new FileQueue({ config, processor });
@@ -552,6 +553,75 @@ describe('FileService', () => {
         const messages = logs.map((l) => l.slice(1).join(' '));
         expect(messages.some((m) => m.includes('Job start'))).toBe(true);
         expect(messages.some((m) => m.includes('Job done'))).toBe(true);
+    });
+
+    it('Job-Fehler → files-Zeile auf status error gesetzt (store.upsert)', async () => {
+        // startOnServerStart=true → Queue NICHT pausiert → Dispatcher startet den Job.
+        const config = makeConfig({ maxRetries: 0, retryDelaySec: 0, startOnServerStart: true });
+        const upserts = [];
+        const store = {
+            ...makeMockStore(),
+            upsert: (path, meta) => { upserts.push({ path, meta }); return Promise.resolve({}); }
+        };
+        const processor = { process: async () => { throw new Error('boom'); } };
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        await service.start();
+
+        queue.enqueue('a.txt', 'create');
+        // maxRetries=0 → Job schlägt sofort fehl (kein Retry). Warten bis der
+        // fire-and-forget store.upsert (status error) abgearbeitet ist.
+        for (let i = 0; i < 5 && !upserts.some((u) => u.meta.status === 'error'); i++) {
+            await new Promise((r) => setImmediate(r));
+        }
+
+        const errorUpsert = upserts.find((u) => u.meta.status === 'error');
+        expect(errorUpsert).toBeDefined();
+        expect(errorUpsert.path).toBe('a.txt');
+    });
+
+    it('Job enqueue/start → files-Zeile auf status pending/processing gesetzt (store.upsert)', async () => {
+        // startOnServerStart=true → Queue NICHT pausiert → Dispatcher startet den Job.
+        const config = makeConfig({ maxRetries: 0, retryDelaySec: 0, startOnServerStart: true });
+        const upserts = [];
+        const store = {
+            ...makeMockStore(),
+            upsert: (path, meta) => { upserts.push({ path, meta }); return Promise.resolve({}); }
+        };
+        // Processor blockiert, bis wir ihn freigeben → Job bleibt in 'processing'.
+        let releaseProcess;
+        const processPromise = new Promise((resolve) => { releaseProcess = resolve; });
+        const processor = { process: async () => { await processPromise; return { ok: true }; } };
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        await service.start();
+
+        queue.enqueue('a.txt', 'create');
+        // Warten bis der fire-and-forget store.upsert (status processing) abgearbeitet ist.
+        for (let i = 0; i < 10 && !upserts.some((u) => u.meta.status === 'processing'); i++) {
+            await new Promise((r) => setImmediate(r));
+        }
+
+        const pendingUpsert = upserts.find((u) => u.meta.status === 'pending');
+        expect(pendingUpsert).toBeDefined();
+        expect(pendingUpsert.path).toBe('a.txt');
+        expect(pendingUpsert.meta.lastEvent).toBe('create');
+        expect(pendingUpsert.meta.startedAt).toBeNull();
+        expect(pendingUpsert.meta.finishedAt).toBeNull();
+
+        const processingUpsert = upserts.find((u) => u.meta.status === 'processing');
+        expect(processingUpsert).toBeDefined();
+        expect(processingUpsert.path).toBe('a.txt');
+        expect(processingUpsert.meta.lastEvent).toBe('create');
+        expect(processingUpsert.meta.startedAt).toBeTruthy();
+        expect(processingUpsert.meta.finishedAt).toBeNull();
+
+        // Processor freigeben (Test-Hang vermeiden).
+        releaseProcess();
     });
 
     it('stop() räumt Timer + Listener auf', async () => {
@@ -589,6 +659,50 @@ describe('FileService', () => {
         config.storage.enabled = true;
         await service.onConfigChange();
         expect(watcher.started).toBe(1);
+    });
+
+    it('start() pausiert die Queue, wenn startOnServerStart=false (Default)', async () => {
+        const config = makeConfig({ startOnServerStart: false });
+        const store = makeMockStore();
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeSpyWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        await service.start();
+        // Queue ist pausiert (Dispatcher verarbeitet nichts).
+        expect(queue.paused).toBe(true);
+        // Watcher läuft trotzdem (Initial-Scan + neue Files landen in der Queue).
+        expect(watcher.started).toBe(1);
+    });
+
+    it('start() lässt die Queue laufen, wenn startOnServerStart=true', async () => {
+        const config = makeConfig({ startOnServerStart: true });
+        const store = makeMockStore();
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeSpyWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        await service.start();
+        // Queue ist NICHT pausiert (Dispatcher verarbeitet sofort).
+        expect(queue.paused).toBe(false);
+        // Watcher läuft.
+        expect(watcher.started).toBe(1);
+    });
+
+    it('start() pausiert die Queue nicht, wenn enabled=false', async () => {
+        const config = makeConfig({ enabled: false, startOnServerStart: false });
+        const store = makeMockStore();
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeSpyWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        await service.start();
+        // enabled=false → Watcher startet nicht, Queue bleibt unpausiert (kein Auto-Start).
+        expect(watcher.started).toBe(0);
+        expect(queue.paused).toBe(false);
     });
 });
 

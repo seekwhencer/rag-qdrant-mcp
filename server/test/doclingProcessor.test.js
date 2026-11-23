@@ -204,6 +204,36 @@ describe('DoclingProcessor', () => {
         expect(entry.deletedAt).toBeTruthy();
     });
 
+    it('delete: Processing-Daten zurückgesetzt (processedAt/chunkCount/imageCount/duration → null)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: ['H1'], page_numbers: [1], chunk_index: 0, captions: [] }
+        ] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        // Erst verarbeiten (done, mit chunkCount/processedAt/duration)
+        await processor.process(makeJob('a.pdf', 'create'));
+        const before = await store.get('a.pdf');
+        expect(before.status).toBe('done');
+        expect(before.chunkCount).toBe(1);
+        expect(before.processedAt).toBeTruthy();
+        expect(before.processingDurationMs).toBeTypeOf('number');
+
+        // Dann löschen → alle Processing-Daten müssen zurückgesetzt sein
+        const result = await processor.process(makeJob('a.pdf', 'delete'));
+        expect(result.status).toBe('deleted');
+        const entry = await store.get('a.pdf');
+        expect(entry.status).toBe('deleted');
+        expect(entry.deletedAt).toBeTruthy();
+        expect(entry.processedAt).toBeNull();
+        expect(entry.startedAt).toBeNull();
+        expect(entry.finishedAt).toBeNull();
+        expect(entry.chunkCount).toBeNull();
+        expect(entry.processingDurationMs).toBeNull();
+        expect(entry.imageCount).toBeNull();
+    });
+
     it('ENOENT-Race: Datei weg → wie delete behandeln', async () => {
         const { dir, config, store, qdrant } = makeEnv();
         const abs = join(dir, 'a.pdf');

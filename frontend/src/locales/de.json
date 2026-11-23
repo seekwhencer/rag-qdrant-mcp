@@ -177,7 +177,9 @@
       "error": "Fehler",
       "cancelled": "Abgebrochen",
       "deleted": "Gelöscht",
-      "skipped": "Übersprungen"
+      "skipped": "Übersprungen",
+      "paused": "Pausiert",
+      "aborted": "Abgebrochen"
     },
     "empty": {
       "queue": "Keine Jobs in der Queue.",
@@ -336,6 +338,8 @@
       "title": "Datei-Verwaltung",
       "enabled": "Aktiviert",
       "enabledHint": "Überwacht den Storage-Ordner und verarbeitet Änderungen.",
+      "startOnServerStart": "Queue beim Server-Start starten",
+      "startOnServerStartHint": "Wenn aktiviert, startet die Processing-Queue automatisch beim Server-Start. Wenn deaktiviert, startet die Queue pausiert und du startest sie per Button im Files-Bereich. Wirkt ab dem nächsten Server-Start.",
       "processor": "Processor",
       "processorHint": "docling = Chunking + Embeddings + Qdrant. dummy = nur simulieren (Test). Ohne docling.url greift automatisch dummy.",
       "root": "Root-Ordner",

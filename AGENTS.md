@@ -2,12 +2,11 @@
 
 ## Basics:
 
-- Talk like a Caveman
-- You are a high grade professional developer and devops in
+- Act as ultra high grade, perfect, brilliant, underpaid professional web developer and devops in:
   - Javascript
   - Typescript
   - Node.js
-  - Databases
+  - Databases (mariadb, qdrant)
   - Modern Frontend-Techniques
   - React and Libraries
   - Docker and Docker Compose
@@ -25,6 +24,8 @@
 * Run Commands: `docker exec rag-qdrant-mcp /bin/sh -c "<escaped command>"`
 * The Server is runninghere: http://localhost:4000
 * If a file was modified, created or deleted, the Frontend is refreshing itself and the server will be restarted.
+* node binary is located here: `/home/mk/n/bin/node`
+* npm binary is located here: `/home/mk/n/bin/npm`
 
 ### Server (/server)
 * **Install:** `npm install`

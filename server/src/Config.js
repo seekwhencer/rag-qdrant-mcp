@@ -73,6 +73,9 @@ const MCP_PARAMS = {
  */
 const STORAGE_PARAMS = {
     enabled: { env: 'STORAGE_ENABLED', type: 'boolean', default: true },
+    // Queue beim Server-Start automatisch starten (false = Queue startet pausiert,
+    // User startet sie per Button im Frontend). Wirkt erst ab dem nächsten Server-Start.
+    startOnServerStart: { env: 'STORAGE_START_ON_SERVER_START', type: 'boolean', default: false },
     processor: { env: 'STORAGE_PROCESSOR', type: 'string', default: 'docling' },
     root: { env: 'STORAGE_ROOT', type: 'string', default: './storage' },
     concurrency: { env: 'STORAGE_CONCURRENCY', type: 'integer', default: 1 },
@@ -398,6 +401,7 @@ class Config extends EventEmitter {
 
         const st = s.storage || {};
         if (typeof st.enabled !== 'boolean') errors.push('storage.enabled muss ein Boolean sein');
+        if (typeof st.startOnServerStart !== 'boolean') errors.push('storage.startOnServerStart muss ein Boolean sein');
         if (typeof st.processor !== 'string' || !['docling', 'dummy'].includes(st.processor))
             errors.push('storage.processor muss "docling" oder "dummy" sein');
         if (typeof st.root !== 'string' || st.root.trim() === '')

@@ -408,6 +408,28 @@ class FileStore {
     }
 
     /**
+     * Alle `processing`-Zeilen → `pending` (Server-Start-Reset).
+     *
+     * Hintergrund: Ein Server-Neustart tötet laufende Jobs. Die zugehörigen
+     * `files`-Zeilen wären sonst für immer auf `processing` hängen geblieben
+     * (der In-Memory-Queue-Reset läuft asynchron und kann am DB-Connect
+     * vorbeilaufen). Dieser Reset stellt deterministisch sicher, dass keine
+     * Zeile im Status `processing` verharrt.
+     * @returns {Promise<number>} Anzahl der geänderten Zeilen
+     */
+    async setProcessingToPending() {
+        try {
+            const [result] = await this.db.pool.query(
+                "UPDATE files SET status = 'pending' WHERE status = 'processing'"
+            );
+            return result.affectedRows;
+        } catch (err) {
+            this.logger.error(this.label, 'setProcessingToPending failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
      * Stellt sicher, dass für jeden Pfad eine `files`-Zeile existiert, und gibt
      * deren IDs zurück (Map: relPath → id).
      *

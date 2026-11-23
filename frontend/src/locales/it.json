@@ -177,7 +177,9 @@
       "error": "Errore",
       "cancelled": "Annullato",
       "deleted": "Eliminato",
-      "skipped": "Saltato"
+      "skipped": "Saltato",
+      "paused": "In pausa",
+      "aborted": "Interrotto"
     },
     "empty": {
       "queue": "Nessun job nella coda.",
@@ -336,6 +338,8 @@
       "title": "Gestione file",
       "enabled": "Attivato",
       "enabledHint": "Sorveglia la cartella di storage ed elabora le modifiche.",
+      "startOnServerStart": "Avvia coda all'avvio del server",
+      "startOnServerStartHint": "Se attivato, la coda di elaborazione si avvia automaticamente all'avvio del server. Se disattivato, la coda si avvia in pausa e la avvii tramite il pulsante nella sezione File. Ha effetto dal prossimo avvio del server.",
       "processor": "Processore",
       "processorHint": "docling = chunking + embeddings + Qdrant. dummy = solo simulazione (test). Senza docling.url passa automaticamente a dummy.",
       "root": "Cartella radice",

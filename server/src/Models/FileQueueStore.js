@@ -158,6 +158,28 @@ class FileQueueStore {
     }
 
     /**
+     * Alle `processing`-Jobs → `paused` (Server-Start-Reset).
+     *
+     * Hintergrund: Ein Server-Neustart tötet laufende Jobs. Die zugehörigen
+     * `file_queue`-Zeilen wären sonst für immer auf `processing` hängen
+     * geblieben (der In-Memory-Queue-Reset läuft asynchron und kann am
+     * DB-Connect vorbeilaufen). Dieser Reset stellt deterministisch sicher,
+     * dass keine Job-Zeile im Status `processing` verharrt.
+     * @returns {Promise<number>} Anzahl der geänderten Jobs
+     */
+    async setProcessingToPaused() {
+        try {
+            const [result] = await this.db.pool.query(
+                "UPDATE file_queue SET status = 'paused' WHERE status = 'processing'"
+            );
+            return result.affectedRows;
+        } catch (err) {
+            this.logger.error(this.label, 'setProcessingToPaused failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
      * Alle pending + paused Jobs → aborted (Queue abgebrochen).
      * @returns {Promise<number>} Anzahl der geänderten Jobs
      */
