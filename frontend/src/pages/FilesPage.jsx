@@ -11,6 +11,9 @@ const STAT_KEYS = [
   { key: 'done', label: 'files.stats.done' },
   { key: 'error', label: 'files.stats.error' },
   { key: 'cancelled', label: 'files.stats.cancelled' },
+  { key: 'files', label: 'files.stats.files' },
+  { key: 'chunks', label: 'files.stats.chunks' },
+  { key: 'images', label: 'files.stats.images' },
 ];
 
 export default function FilesPage() {

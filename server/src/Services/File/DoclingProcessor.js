@@ -23,9 +23,12 @@ function extFromMime(mime) {
 /**
  * Echte Verarbeitung: docling-Chunking → Embeddings → Qdrant.
  *
- * - create/modify → chunk() (docling) → Bilder extrahieren + speichern (optional) →
+ * - create/modify → Store-Update (size + status processing, docling-Felder reset) →
+ *   chunk() (docling) → Bilder extrahieren + speichern (optional) →
  *   deleteBySource (Orphan-Schutz) → pro Chunk embed() + upsert() →
  *   Store-Update (status done, chunkCount, imageCount)
+ * - Size wird VOR docling geschrieben → UI zeigt echte Größe, auch bei docling-Fehler
+ *   (sonst size=NULL → "0 Bytes"); docling-Ergebnisse sind das Update danach.
  * - delete → deleteBySource (Chunks entfernen) → images.deleteByFile (optional) →
  *   markDeleted (Tombstone, geerbt)
  * - Race: File während Processing gelöscht (ENOENT) → wie delete behandeln
@@ -138,6 +141,30 @@ class DoclingProcessor extends FileProcessor {
                 maxFileSizeMb: this.config.storage.maxFileSizeMb
             });
             return { status: 'skipped', path: job.path, event: job.event, size: stats.size, entry };
+        }
+
+        // Vor docling: Datei mit echter Größe + Status 'processing' in der DB
+        // anlegen/aktualisieren. So zeigt die UI die korrekte Größe, auch wenn
+        // docling fehlschlägt (sonst size=NULL → "0 Bytes"). Die docling-Ergebnisse
+        // (chunkCount/imageCount/duration) werden unten im Success-Pfad aktualisiert.
+        // Nicht fatal: ein DB-Down darf die Verarbeitung nicht blockieren.
+        try {
+            await this.store.upsert(job.path, {
+                size: stats.size,
+                mtime: stats.mtime.toISOString(),
+                ctime: stats.ctime.toISOString(),
+                status: 'processing',
+                lastEvent: job.event,
+                startedAt,
+                finishedAt: null,
+                processedAt: null,
+                deletedAt: null,
+                chunkCount: null,
+                imageCount: null,
+                processingDurationMs: null
+            });
+        } catch (err) {
+            this.logger.error(this.label, 'Store-Update vor docling fehlgeschlagen (weiterverarbeitet)', { path: job.path, error: err.message });
         }
 
         progress?.('Chunking (docling)…');

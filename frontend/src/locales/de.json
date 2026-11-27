@@ -110,7 +110,10 @@
       "processing": "In Bearbeitung",
       "done": "Fertig",
       "error": "Fehler",
-      "cancelled": "Abgebrochen"
+      "cancelled": "Abgebrochen",
+      "files": "Dateien",
+      "chunks": "Chunks",
+      "images": "Bilder"
     },
     "queue": {
       "title": "Verarbeitungs-Queue",
@@ -133,6 +136,7 @@
       "title": "Dateien",
       "path": "Pfad",
       "size": "Größe",
+      "chunkCount": "Chunks",
       "finishedAt": "Fertiggestellt",
       "status": "Status",
       "lastEvent": "Letztes Event",

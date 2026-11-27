@@ -25,6 +25,7 @@ const DETAIL_FIELDS = [
 const SORTABLE_COLUMNS = [
   { key: 'path', label: 'files.files.path' },
   { key: 'size', label: 'files.files.size' },
+  { key: 'chunkCount', label: 'files.files.chunkCount' },
   { key: 'duration', label: 'files.files.duration' },
   { key: 'finishedAt', label: 'files.files.finishedAt' },
   { key: 'status', label: 'files.files.status' },
@@ -109,6 +110,9 @@ const FileRow = memo(function FileRow({
       </div>
       <div className="files__grid-cell files__cell--mono" role="gridcell">
         {file.status === 'deleted' ? '—' : formatBytes(file.size)}
+      </div>
+      <div className="files__grid-cell files__cell--mono" role="gridcell">
+        {file.chunkCount != null ? file.chunkCount : '—'}
       </div>
       <div className="files__grid-cell files__cell--mono" role="gridcell">
         {file.processingDurationMs ? formatDuration(file.processingDurationMs) : '—'}

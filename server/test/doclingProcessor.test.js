@@ -430,7 +430,34 @@ describe('DoclingProcessor', () => {
 
         await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toThrow('disk full');
         expect(qdrant.upsert).not.toHaveBeenCalled();
-        expect(await store.get('a.pdf')).toBeNull();
+        // Neues Verhalten: Store wurde VOR docling mit size + status 'processing'
+        // angelegt (kein "0 Bytes"); die docling-Ergebnisse (chunkCount) fehlen noch.
+        const entry = await store.get('a.pdf');
+        expect(entry).not.toBeNull();
+        expect(entry.status).toBe('processing');
+        expect(entry.size).toBeTypeOf('number');
+        expect(entry.chunkCount).toBeNull();
+    });
+
+    it('docling-Fehler: Store hat size + status processing (kein "0 Bytes")', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockRejectedValue(Object.assign(new Error('Gateway Timeout'), { response: { status: 504 } }));
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toMatchObject({ response: { status: 504 } });
+
+        // Vor docling wurde die Datei mit echter Größe + status 'processing' in der
+        // DB angelegt → die UI zeigt die korrekte Größe, auch wenn docling fehlschlägt.
+        // (FileService._markFileError setzt danach status 'error'; size bleibt erhalten.)
+        const entry = await store.get('a.pdf');
+        expect(entry).not.toBeNull();
+        expect(entry.size).toBeTypeOf('number');
+        expect(entry.size).toBeGreaterThan(0);
+        expect(entry.status).toBe('processing');
+        expect(entry.chunkCount).toBeNull();
+        expect(entry.imageCount).toBeNull();
+        expect(entry.processingDurationMs).toBeNull();
     });
 
     it('processDelete: images.deleteByFile wird aufgerufen (vor dem Tombstone)', async () => {

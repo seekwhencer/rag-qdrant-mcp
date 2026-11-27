@@ -187,20 +187,38 @@ class FileService {
         this._progressHandler = ({ jobId, line, ts }) => this.broadcastProgress({ jobId, line, ts });
         this.queue.on('progress', this._progressHandler);
 
+        // DB-Connect (SELECT 1 + Migrations) VOR dem Watcher-Start: Die Queue
+        // wird nach dem Neustart aus der `file_queue`-Tabelle aufgebaut. Dafür
+        // muss die DB verbunden sein.
+        // Bei Fehlschlag: kein Crash — der Reconnect-Loop läuft im Hintergrund
+        // weiter. Bei Erfolg: refresh().
+        await this._attemptStoreConnect();
+
         if (this.config.storage.enabled) {
+            // Queue aus der `file_queue`-Tabelle laden (pending/paused Jobs).
+            // Der Initial-Scan (ignoreInitial: true) fügt KEINE Dateien hinzu —
+            // nur neue/geänderte Files werden erkannt.
+            if (this._storeConnected && this.queueStore) {
+                try {
+                    const jobs = await this.queueStore.list();
+                    const loaded = this.queue.loadJobs(jobs);
+                    if (loaded > 0) {
+                        this.logger.log(this.label, `Queue aus DB geladen (${loaded} Jobs)`);
+                    }
+                } catch (err) {
+                    this.logger.error(this.label, `Queue-Load aus DB fehlgeschlagen: ${err.message}`);
+                }
+            }
+
             // Queue beim Server-Start pausiert starten, wenn `startOnServerStart`
-            // aus ist (Default). Der Watcher läuft trotzdem (Initial-Scan + neue
-            // Files landen in der Queue als pending), aber der Dispatcher
-            // verarbeitet nichts, bis der User per Button (Resume) startet.
+            // aus ist (Default). Der Watcher läuft trotzdem (neue/geänderte Files
+            // landen in der Queue als pending), aber der Dispatcher verarbeitet
+            // nichts, bis der User per Button (Resume) startet.
             if (!this.config.storage.startOnServerStart) {
                 this.queue.pause();
             }
             this.startWatcher();
         }
-
-        // DB-Connect (SELECT 1 + Migrations). Bei Fehlschlag: kein Crash —
-        // der Reconnect-Loop läuft im Hintergrund weiter. Bei Erfolg: refresh().
-        await this._attemptStoreConnect();
     }
 
     /**
@@ -337,11 +355,23 @@ class FileService {
         const stats = this.queue.stats();
         // DB down → 0 (Snapshot bleibt verfügbar, `store.connected = false`).
         let filesCount = 0;
+        let chunksCount = 0;
+        let imagesCount = 0;
         if (this._storeConnected) {
             try {
                 filesCount = await this.store.countFiltered(st.whitelist);
             } catch (err) {
                 this.logger.error(this.label, `count failed: ${err.message}`);
+            }
+            try {
+                chunksCount = await this.store.sumChunks(st.whitelist);
+            } catch (err) {
+                this.logger.error(this.label, `sumChunks failed: ${err.message}`);
+            }
+            try {
+                imagesCount = await this.store.countImages(st.whitelist);
+            } catch (err) {
+                this.logger.error(this.label, `countImages failed: ${err.message}`);
             }
         }
         // Queue aus der DB-Tabelle `file_queue` laden (nicht aus der In-Memory-Queue).
@@ -370,7 +400,9 @@ class FileService {
                 done: stats.done,
                 error: stats.error,
                 cancelled: stats.cancelled,
-                files: filesCount
+                files: filesCount,
+                chunks: chunksCount,
+                images: imagesCount
             },
             queue
             // KEIN files[] (Liste per Request; WS nur Single-File-Events)

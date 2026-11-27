@@ -66,7 +66,7 @@ class FilesRouter {
                 return res.status(400).json({ error: 'page must be an integer >= 1', code: 'invalid_page' });
             if (![10, 20, 50, 100, 0].includes(pageSize))
                 return res.status(400).json({ error: 'pageSize must be one of 10,20,50,100,0', code: 'invalid_page_size' });
-            if (!['path', 'size', 'duration', 'mtime', 'finishedAt', 'status', 'lastEvent'].includes(sort))
+            if (!['path', 'size', 'chunkCount', 'duration', 'mtime', 'finishedAt', 'status', 'lastEvent'].includes(sort))
                 return res.status(400).json({ error: 'invalid sort key', code: 'invalid_sort' });
             if (!['asc', 'desc'].includes(dir))
                 return res.status(400).json({ error: 'dir must be asc or desc', code: 'invalid_dir' });

@@ -11,8 +11,9 @@ import { noopLogger } from '../../Utils/logger.js';
  *
  * - Event-Mapping: add → create, change → modify, unlink → delete.
  *   addDir / unlinkDir → ignorieren (Ordner sind implizit über ihre Files).
- * - Initial-Scan (ignoreInitial: false): alle vorhandenen Files als create
- *   → Selbstheilung nach Neustart.
+ * - Initial-Scan (ignoreInitial: true): wird übersprungen. Die Queue wird
+ *   nach dem Neustart aus der `file_queue`-Tabelle aufgebaut (nicht aus dem
+ *   Initial-Scan). Neue/geänderte Files werden weiterhin erkannt.
  * - Pfade relativ zum Root normalisieren (POSIX-Slashes).
  * - Path-Guard: `..` und absolute Pfade (außerhalb des Roots) verwerfen + loggen.
  * - Root fehlt: beim Start anlegen (mkdirSync recursive), sonst klare Fehlermeldung.
@@ -63,7 +64,7 @@ class FileWatcher {
         }
 
         this.watcher = watch(this.root, {
-            ignoreInitial: false,
+            ignoreInitial: true,
             followSymlinks: false,
             awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
             ignored: this.ignore

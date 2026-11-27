@@ -110,7 +110,10 @@
       "processing": "Processing",
       "done": "Done",
       "error": "Errors",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "files": "Files",
+      "chunks": "Chunks",
+      "images": "Images"
     },
     "queue": {
       "title": "Processing queue",
@@ -133,6 +136,7 @@
       "title": "Files",
       "path": "Path",
       "size": "Size",
+      "chunkCount": "Chunks",
       "duration": "Duration",
       "finishedAt": "Finished",
       "status": "Status",

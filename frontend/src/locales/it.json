@@ -110,7 +110,10 @@
       "processing": "In elaborazione",
       "done": "Completati",
       "error": "Errori",
-      "cancelled": "Annullati"
+      "cancelled": "Annullati",
+      "files": "File",
+      "chunks": "Chunk",
+      "images": "Immagini"
     },
     "queue": {
       "title": "Coda di elaborazione",
@@ -133,6 +136,7 @@
       "title": "File",
       "path": "Percorso",
       "size": "Dimensione",
+      "chunkCount": "Chunk",
       "finishedAt": "Completato",
       "status": "Stato",
       "lastEvent": "Ultimo evento",

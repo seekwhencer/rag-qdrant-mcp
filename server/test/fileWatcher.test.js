@@ -80,7 +80,7 @@ describe('FileWatcher', () => {
         ]));
     });
 
-    it('initial scan enqueues existing files as create (self-heal after restart)', async () => {
+    it('initial scan does NOT enqueue existing files (ignoreInitial: true)', async () => {
         const root = makeRoot();
         mkdirSync(join(root, 'docs'), { recursive: true });
         writeFileSync(join(root, 'docs', 'a.txt'), 'x');
@@ -90,13 +90,12 @@ describe('FileWatcher', () => {
         const w = new FileWatcher({ config: makeConfig(root), handler });
         w.start();
         await w.whenReady();
-        await waitFor(() => events.length >= 2);
+        // Kurze Wartezeit, um sicherzustellen, dass keine Events emittiert werden.
+        await new Promise((r) => setTimeout(r, 500));
         await w.stop();
 
-        expect(events).toEqual(expect.arrayContaining([
-            { relPath: 'docs/a.txt', event: 'create' },
-            { relPath: 'b.txt', event: 'create' }
-        ]));
+        // Keine Events für vorhandene Dateien (ignoreInitial: true).
+        expect(events).toHaveLength(0);
     });
 
     it('ignores addDir/unlinkDir (directories produce no events)', async () => {

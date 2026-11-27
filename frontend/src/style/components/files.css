@@ -78,7 +78,7 @@
 /* ===== Stats ===== */
 .files__stats {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: var(--space-3);
   padding: var(--space-5) var(--space-6) 0;
 }
@@ -480,7 +480,7 @@
    Feste Spaltenbreiten (geteilt über --grid-cols) garantieren, dass Kopf- und
    Zeilen-Spalten exakt übereinanderliegen — ohne <table>-Semantik. */
 .files__grid {
-  --grid-cols: minmax(0, 1fr) 84px 84px 100px 108px 96px 60px;
+  --grid-cols: minmax(0, 1fr) 84px 60px 84px 100px 108px 96px 60px;
   width: 100%;
   font-size: var(--fs-sm);
 }

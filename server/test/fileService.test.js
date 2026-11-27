@@ -144,7 +144,9 @@ describe('FileService', () => {
             done: 0,
             error: 0,
             cancelled: 0,
-            files: 1
+            files: 1,
+            chunks: 0,
+            images: 0
         });
         expect(Array.isArray(snap.queue)).toBe(true);
         // Slim-Snapshot: keine File-Liste mehr (Liste kommt per GET /api/files/list)

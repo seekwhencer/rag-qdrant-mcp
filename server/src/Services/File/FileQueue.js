@@ -455,6 +455,55 @@ class FileQueue extends EventEmitter {
     }
 
     /**
+     * Lädt Jobs aus der DB in die In-Memory-Queue (Server-Start).
+     * Ersetzt die aktuelle Queue-Inhalte. Nur pending/paused Jobs werden
+     * geladen (processing/error/cancelled/done werden ignoriert).
+     * @param {object[]} jobs - [{ id, path, event, status, retries, error, enqueuedAt, startedAt, finishedAt }]
+     * @returns {number} Anzahl der geladenen Jobs
+     */
+    loadJobs(jobs) {
+        // Aktuelle Jobs aufräumen.
+        for (const timer of this.retryTimers.values()) {
+            clearTimeout(timer);
+        }
+        this.retryTimers.clear();
+        this.jobs.clear();
+        this.order.length = 0;
+        this.byPath.clear();
+        this.active = 0;
+        this.activeControllers.clear();
+
+        let count = 0;
+        for (const entry of jobs) {
+            // Nur pending/paused Jobs laden (die anderen sind terminal oder inaktiv).
+            if (entry.status !== 'pending' && entry.status !== 'paused') continue;
+            const job = {
+                id: entry.id,
+                path: entry.path,
+                event: entry.event,
+                force: false,
+                status: 'pending',
+                enqueuedAt: entry.enqueuedAt || new Date().toISOString(),
+                startedAt: entry.startedAt || null,
+                finishedAt: entry.finishedAt || null,
+                retries: entry.retries || 0,
+                retryAt: null,
+                error: entry.error || null,
+                result: null,
+                progressLog: []
+            };
+            this.jobs.set(job.id, job);
+            this.order.push(job.id);
+            this.byPath.set(job.path, job.id);
+            count++;
+        }
+        if (count > 0) {
+            this.emitChange('load', { count });
+        }
+        return count;
+    }
+
+    /**
      * Emittiert ein Change-Event.
      * @param {string} type
      * @param {object} job

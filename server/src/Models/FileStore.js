@@ -81,6 +81,7 @@ export const UPSERT_SQL = `
 const SORT_COLUMNS = {
     path: 'path',
     size: 'size',
+    chunkCount: 'chunk_count',
     duration: 'processing_duration_ms',
     mtime: 'mtime',
     finishedAt: 'finished_at',
@@ -283,6 +284,45 @@ class FileStore {
             return rows[0].n;
         } catch (err) {
             this.logger.error(this.label, 'countFiltered failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Summe aller chunk_count-Werte (gefiltert).
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<number>}
+     */
+    async sumChunks(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        try {
+            const [rows] = await this.db.pool.query(
+                `SELECT COALESCE(SUM(chunk_count), 0) AS n FROM files ${where}`,
+                params
+            );
+            return Number(rows[0].n);
+        } catch (err) {
+            this.logger.error(this.label, 'sumChunks failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Anzahl der Bilder (gefiltert über files-Tabelle).
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<number>}
+     */
+    async countImages(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        const joinWhere = where ? where.replace(/^WHERE\s+/, '') : '';
+        try {
+            const [rows] = await this.db.pool.query(
+                `SELECT COUNT(*) AS n FROM file_images fi JOIN files f ON fi.file_id = f.id ${joinWhere ? `WHERE ${joinWhere}` : ''}`,
+                params
+            );
+            return rows[0].n;
+        } catch (err) {
+            this.logger.error(this.label, 'countImages failed', { error: err.message });
             throw err;
         }
     }
