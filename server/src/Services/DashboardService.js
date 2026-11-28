@@ -24,19 +24,23 @@ class DashboardService {
      * @param {Qdrant} [params.qdrant]
      * @param {McpSessionsService} params.mcpSessions
      * @param {DoclingService} [params.docling]
+     * @param {LlmStatusService} [params.chatStatus] - Chat-Status-Polling (models endpoint)
+     * @param {LlmStatusService} [params.visionStatus] - Vision-Status-Polling (models endpoint)
      * @param {LogService} [params.logService]
      * @param {Database} [params.database] - zentrale Database-Instanz (Status für das Dashboard)
      * @param {FileService} [params.fileService] - File-Service (Root + Queue-Statistik, Push bei Changes)
      * @param {Logger} [params.logger]
      * @param {number} [params.refreshIntervalMs] - Serverseitiges Qdrant-Refresh-Intervall
      */
-    constructor({ config, qdrant, mcpSessions, docling, logService, database, fileService, logger, refreshIntervalMs = 30 * 1000 } = {}) {
+    constructor({ config, qdrant, mcpSessions, docling, chatStatus, visionStatus, logService, database, fileService, logger, refreshIntervalMs = 30 * 1000 } = {}) {
         this.label = '[Dashboard]';
         this.logger = logger || noopLogger();
         this.config = config;
         this.qdrant = qdrant;
         this.mcpSessions = mcpSessions;
         this.docling = docling;
+        this.chatStatus = chatStatus;
+        this.visionStatus = visionStatus;
         this.logService = logService;
         this.database = database;
         this.fileService = fileService;
@@ -46,6 +50,8 @@ class DashboardService {
         this._unsubMcp = null;
         this._onQdrantStatus = null;
         this._onDoclingStatus = null;
+        this._onChatStatus = null;
+        this._onVisionStatus = null;
         this._unsubFiles = null;
         this.qdrantStatus = { reachable: false, version: null, points: null, checkedAt: null };
         this.lastSnapshot = null;
@@ -71,6 +77,20 @@ class DashboardService {
                 this.refresh().catch((err) => this.logger.error(this.label, `refresh failed: ${err.message}`));
             };
             this.docling.on('status', this._onDoclingStatus);
+        }
+
+        // Chat/Vision-Status-Poll: bei jedem Status-Update sofort aktualisieren.
+        if (this.chatStatus && typeof this.chatStatus.on === 'function') {
+            this._onChatStatus = () => {
+                this.refresh().catch((err) => this.logger.error(this.label, `refresh failed: ${err.message}`));
+            };
+            this.chatStatus.on('status', this._onChatStatus);
+        }
+        if (this.visionStatus && typeof this.visionStatus.on === 'function') {
+            this._onVisionStatus = () => {
+                this.refresh().catch((err) => this.logger.error(this.label, `refresh failed: ${err.message}`));
+            };
+            this.visionStatus.on('status', this._onVisionStatus);
         }
 
         // Files: bei jedem File-Change (Queue/Store/Config) sofort aktualisieren.
@@ -100,6 +120,14 @@ class DashboardService {
             this.docling.off('status', this._onDoclingStatus);
         }
         this._onDoclingStatus = null;
+        if (this.chatStatus && this._onChatStatus && typeof this.chatStatus.off === 'function') {
+            this.chatStatus.off('status', this._onChatStatus);
+        }
+        this._onChatStatus = null;
+        if (this.visionStatus && this._onVisionStatus && typeof this.visionStatus.off === 'function') {
+            this.visionStatus.off('status', this._onVisionStatus);
+        }
+        this._onVisionStatus = null;
         this._unsubFiles?.();
         this._unsubFiles = null;
         if (this.timer) {
@@ -205,17 +233,32 @@ class DashboardService {
                 host: this.config.embeddings?.host || '',
                 url: this.config.embeddings?.url || ''
             },
-            chat: {
-                api: this.config.chat?.api || '',
-                model: this.config.chat?.model || '',
-                url: this.config.chat?.url || ''
-            },
-            // Vision: Werte vorerst aus Chat kopiert (gleicher Endpunkt).
-            vision: {
-                api: this.config.chat?.api || '',
-                model: this.config.chat?.model || '',
-                url: this.config.chat?.url || ''
-            }
+            chat: this.chatStatus
+                ? this.chatStatus.getStatus()
+                : {
+                    configured: !!(this.config.chat?.url),
+                    url: this.config.chat?.url || '',
+                    api: this.config.chat?.api || '',
+                    model: this.config.chat?.model || '',
+                    reachable: false,
+                    modelFound: null,
+                    checkedAt: null,
+                    pollIntervalSec: this.config.chat?.statusPollIntervalSec || null,
+                    endpoints: {}
+                },
+            vision: this.visionStatus
+                ? this.visionStatus.getStatus()
+                : {
+                    configured: !!(this.config.vision?.url),
+                    url: this.config.vision?.url || '',
+                    api: this.config.vision?.api || '',
+                    model: this.config.vision?.model || '',
+                    reachable: false,
+                    modelFound: null,
+                    checkedAt: null,
+                    pollIntervalSec: this.config.vision?.statusPollIntervalSec || null,
+                    endpoints: {}
+                }
         };
         this.lastSnapshot = snap;
         return snap;

@@ -85,7 +85,16 @@
       "vision": "Vision",
       "status": "Status",
       "endpoint": "Endpunkt",
-      "model": "Modell"
+      "model": "Modell",
+      "notConfigured": "Nicht konfiguriert",
+      "reachable": "Erreichbar",
+      "unreachable": "Nicht erreichbar",
+      "pollInterval": "Poll-Intervall",
+      "checked": "Letzte Prüfung",
+      "modelFoundYes": "Gefunden",
+      "modelFoundNo": "Nicht gefunden",
+      "modelFoundUnknown": "—",
+      "modelFound": "Modell in Liste"
     },
     "files": {
       "title": "Dateien",
@@ -320,14 +329,22 @@
       "urlHint": "OpenAI-kompatible API-URL (für openai).",
       "model": "Modell",
       "systemPrompt": "System-Prompt",
-      "systemPromptHint": "Der System-Prompt, der jeder Chat-Anfrage vorangestellt wird."
+      "systemPromptHint": "Der System-Prompt, der jeder Chat-Anfrage vorangestellt wird.",
+      "key": "API-Key",
+      "keyHint": "Leer lassen = unverändert. Wird als `Authorization: Bearer <key>` gesendet. Env `CHAT_KEY`/`VISION_KEY` hat Vorrang.",
+      "statusPollIntervalSec": "Status-Poll-Intervall (Sek.)",
+      "statusPollIntervalSecHint": "Wie oft der Chat-/Vision-Endpunkt auf Status geprüft wird (Dashboard)."
     },
     "vision": {
       "title": "Vision",
       "api": "API (openai/ollama)",
       "url": "URL",
       "urlHint": "OpenAI-kompatible API-URL (für openai). Gleicher Endpunkt wie Chat.",
-      "model": "Modell"
+      "model": "Modell",
+      "key": "API-Key",
+      "keyHint": "Leer lassen = unverändert. Wird als `Authorization: Bearer <key>` gesendet. Env `CHAT_KEY`/`VISION_KEY` hat Vorrang.",
+      "statusPollIntervalSec": "Status-Poll-Intervall (Sek.)",
+      "statusPollIntervalSecHint": "Wie oft der Chat-/Vision-Endpunkt auf Status geprüft wird (Dashboard)."
     },
     "mcp": {
       "title": "MCP",

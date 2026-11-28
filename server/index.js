@@ -7,6 +7,7 @@ import { QdrantService } from './src/Services/QdrantService.js';
 import { EmbeddingsService } from './src/Services/EmbeddingsService.js';
 import { ChatService } from './src/Services/ChatService.js';
 import { VisionService } from './src/Services/VisionService.js';
+import { LlmStatusService } from './src/Services/LlmStatusService.js';
 import { Database } from './src/Database.js';
 
 class App {
@@ -31,6 +32,7 @@ class App {
             api: config.vision.api,
             url: config.vision.url,
             model: config.vision.model,
+            key: config.vision.key,
             logger: this.logger
         });
 
@@ -49,7 +51,8 @@ class App {
                 this.search.updateConfig({ topK: this.config.searchTopK });
             }
             if (changed.includes('chat')) {
-                this.logger.log(this.label, 'Chat-Config geändert → SearchService aktualisiert');
+                this.logger.log(this.label, 'Chat-Config geändert → ChatService aktualisiert');
+                this.chat.updateConfig(this.config.chat);
                 this.search.updateConfig({ systemPrompt: this.config.chat.systemPrompt });
             }
             if (changed.includes('search')) {
@@ -75,6 +78,7 @@ class App {
             api: config.chat.api,
             url: config.chat.url,
             model: config.chat.model,
+            key: config.chat.key,
             logger: this.logger
         });
 
@@ -92,7 +96,12 @@ class App {
 
         this.docling = new DoclingService({ config: this.config, logger: this.logger });
 
-        this.server = new Server(this.config, this.search, this.database, this.logger, this.docling);
+        this.llmStatus = {
+            chat: new LlmStatusService({ config: this.config, group: 'chat', logger: this.logger }),
+            vision: new LlmStatusService({ config: this.config, group: 'vision', logger: this.logger })
+        };
+
+        this.server = new Server(this.config, this.search, this.database, this.logger, this.docling, this.llmStatus);
     }
 
     async run() {

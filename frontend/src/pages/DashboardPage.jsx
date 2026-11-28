@@ -58,6 +58,43 @@ function modelRows(m, t) {
   ];
 }
 
+/** Status-befeuerte Modell-Zeilen (Chat/Vision: live-gepollt, mit reachable-Check). */
+function statusRows(m, t) {
+  const found = m?.modelFound;
+  return [
+    {
+      label: t('dashboard.models.status'),
+      value: !m?.configured
+        ? t('dashboard.models.notConfigured')
+        : m?.reachable
+          ? t('dashboard.models.reachable')
+          : t('dashboard.models.unreachable'),
+      status: !m?.configured ? 'warn' : m?.reachable ? 'ok' : 'err'
+    },
+    { label: t('dashboard.models.endpoint'), value: m?.url || '—', mono: true },
+    { label: t('dashboard.models.model'), value: m?.model || '—', mono: true },
+    {
+      label: t('dashboard.models.modelFound'),
+      value: found === null || found === undefined
+        ? t('dashboard.models.modelFoundUnknown')
+        : found
+          ? t('dashboard.models.modelFoundYes')
+          : t('dashboard.models.modelFoundNo'),
+      status: found === null || found === undefined ? undefined : found ? 'ok' : 'err'
+    },
+    {
+      label: t('dashboard.models.pollInterval'),
+      value: m?.pollIntervalSec ? `${m.pollIntervalSec}s` : '—',
+      mono: true
+    },
+    {
+      label: t('dashboard.models.checked'),
+      value: formatTime(m?.checkedAt) || '—',
+      mono: true
+    }
+  ];
+}
+
 export default function DashboardPage() {
   const { t } = useTranslation();
   const { data, connected, error } = useDashboardStream();
@@ -247,11 +284,11 @@ export default function DashboardPage() {
                 },
                 {
                   title: t('dashboard.models.chat'),
-                  rows: modelRows(chat, t)
+                  rows: statusRows(chat, t)
                 },
                 {
                   title: t('dashboard.models.vision'),
-                  rows: modelRows(vision, t)
+                  rows: statusRows(vision, t)
                 }
               ]}
             />

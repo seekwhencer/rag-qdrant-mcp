@@ -14,13 +14,15 @@ class VisionService {
      * @param {string} [params.api='ollama'] - Vision API backend (openai/ollama)
      * @param {string} [params.url=''] - Vision server base URL
      * @param {string} [params.model=''] - Vision model name
+     * @param {string} [params.key=''] - Bearer token for authenticated endpoints
      * @param {Logger} [params.logger] - Logger instance
      */
-    constructor({ api = 'ollama', url = '', model = '', logger } = {}) {
+    constructor({ api = 'ollama', url = '', model = '', key = '', logger } = {}) {
         this.config = {
             api: (api === 'openai') ? 'openai' : 'ollama',
             baseUrl: normalizeUrl(url),
-            modelName: model
+            modelName: model,
+            key: key || ''
         };
         this.label = '[Vision]';
         this.logger = logger || noopLogger();
@@ -28,14 +30,23 @@ class VisionService {
 
     /**
      * Aktualisiert die Runtime-Konfiguration (z. B. nach einer Settings-Änderung).
-     * @param {object} cfg - { api, url, model }
+     * @param {object} cfg - { api, url, model, key }
      */
     updateConfig(cfg = {}) {
         this.config = {
             api: (cfg.api === 'openai') ? 'openai' : 'ollama',
             baseUrl: normalizeUrl(cfg.url || ''),
-            modelName: cfg.model || ''
+            modelName: cfg.model || '',
+            key: cfg.key || ''
         };
+    }
+
+    /**
+     * Bearer-Auth-Header, wenn ein Key konfiguriert ist (z. B. Unsloth).
+     * @returns {Record<string, string>}
+     */
+    _authHeaders() {
+        return this.config.key ? { Authorization: `Bearer ${this.config.key}` } : {};
     }
 
     /**
@@ -77,7 +88,7 @@ class VisionService {
                         }
                     ],
                     ...extra
-                });
+                }, { headers: { ...this._authHeaders() } });
                 return res.data.choices?.[0]?.message?.content ?? '';
             }
 
@@ -88,7 +99,7 @@ class VisionService {
                 ],
                 stream: false,
                 ...extra
-            });
+            }, { headers: { ...this._authHeaders() } });
             return res.data.message?.content ?? '';
         } catch (error) {
             this.logger.error(this.label, 'Failed to describe image:', error);

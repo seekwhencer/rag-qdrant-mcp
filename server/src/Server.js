@@ -16,12 +16,14 @@ export class Server {
      * @param {Database} database - zentrale Database-Instanz (Pool-Eigentümer)
      * @param {Logger} [logger] - Logger instance
      * @param {DoclingService} [docling] - Docling service
+     * @param {{chat?: LlmStatusService, vision?: LlmStatusService}} [llmStatus] - Chat/Vision Status-Polling
      */
-    constructor(config, search, database, logger, docling) {
+    constructor(config, search, database, logger, docling, llmStatus) {
         this.config = config;
         this.search = search;
         this.database = database;
         this.docling = docling;
+        this.llmStatus = llmStatus;
         this.label = '[Server]';
         this.logger = logger || { log: () => {}, error: () => {} };
         this.imageStore = new ImageStore({ db: this.database, config: this.config, logger: this.logger });
@@ -63,7 +65,7 @@ export class Server {
         }
 
         // append the routes
-        this.router = new Router(this.config, this.search, this.httpServer, this.mcpService, this.logService, this.database, this.docling, this.imageStore, this.logger);
+        this.router = new Router(this.config, this.search, this.httpServer, this.mcpService, this.logService, this.database, this.docling, this.llmStatus, this.imageStore, this.logger);
         await this.router.define();
         this.app.use(this.router.router);
 
@@ -93,6 +95,8 @@ export class Server {
             this.router?.dashboardWs?.close();
             this.router?.dashboardService?.stop();
             this.docling?.stop(); // Poll-Timer stoppen
+            this.llmStatus?.chat?.stop(); // Chat-Status-Poll stoppen
+            this.llmStatus?.vision?.stop(); // Vision-Status-Poll stoppen
             this.search?.qdrant?.stop(); // Reconnect-Loop stoppen
             this.router?.filesWs?.close();
             await this.router?.fileService?.stop();

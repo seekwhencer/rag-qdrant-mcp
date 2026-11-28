@@ -25,10 +25,11 @@ class Router {
      * @param {LogService} logService - Log buffer / broadcast service
      * @param {Database} database - zentrale Database-Instanz (Pool-Eigentümer)
      * @param {DoclingService} [docling] - Docling service (docling-serve Status-Polling)
+     * @param {{chat?: LlmStatusService, vision?: LlmStatusService}} [llmStatus] - Chat/Vision Status-Polling
      * @param {ImageStore} [imageStore] - ImageStore (Bilder: DB + Disk)
      * @param {Logger} [logger] - Logger instance
      */
-    constructor(config, search, httpServer, mcpService, logService, database, docling, imageStore, logger) {
+    constructor(config, search, httpServer, mcpService, logService, database, docling, llmStatus, imageStore, logger) {
         this.search = search;
         this.config = config;
         this.mcpService = mcpService;
@@ -36,6 +37,8 @@ class Router {
         this.logService = logService;
         this.database = database;
         this.docling = docling;
+        this.chatStatus = llmStatus?.chat || null;
+        this.visionStatus = llmStatus?.vision || null;
         this.imageStore = imageStore;
         this.label = '[Router]';
         this.logger = logger || { log: () => {}, error: () => {} };
@@ -101,6 +104,8 @@ class Router {
             qdrant: this.search?.qdrant,
             mcpSessions: this.mcpSessions,
             docling: this.docling,
+            chatStatus: this.chatStatus,
+            visionStatus: this.visionStatus,
             logService: this.logService,
             database: this.database,
             fileService: this.fileService,
@@ -122,6 +127,8 @@ class Router {
         // Start: Session-Sweep + Docling-Poll + Dashboard-Refresh + Files (Watcher + Initial-Scan).
         this.mcpSessions.start();
         this.docling?.start();
+        this.chatStatus?.start();
+        this.visionStatus?.start();
         this.dashboardService.start();
         this.fileService.start();
     }

@@ -85,7 +85,16 @@
       "vision": "Vision",
       "status": "Status",
       "endpoint": "Endpoint",
-      "model": "Model"
+      "model": "Model",
+      "notConfigured": "Not configured",
+      "reachable": "Reachable",
+      "unreachable": "Unreachable",
+      "pollInterval": "Poll interval",
+      "checked": "Last check",
+      "modelFoundYes": "Found",
+      "modelFoundNo": "Not found",
+      "modelFoundUnknown": "—",
+      "modelFound": "Model in list"
     },
     "files": {
       "title": "Files",
@@ -320,14 +329,22 @@
       "urlHint": "OpenAI-compatible API URL (for openai).",
       "model": "Model",
       "systemPrompt": "System prompt",
-      "systemPromptHint": "The system prompt prepended to every chat request."
+      "systemPromptHint": "The system prompt prepended to every chat request.",
+      "key": "API key",
+      "keyHint": "Leave empty = unchanged. Sent as `Authorization: Bearer <key>`. Env `CHAT_KEY`/`VISION_KEY` takes precedence.",
+      "statusPollIntervalSec": "Status poll interval (sec)",
+      "statusPollIntervalSecHint": "How often the chat/vision endpoint is polled for status (dashboard)."
     },
     "vision": {
       "title": "Vision",
       "api": "API (openai/ollama)",
       "url": "URL",
       "urlHint": "OpenAI-compatible API URL (for openai). Same endpoint as Chat.",
-      "model": "Model"
+      "model": "Model",
+      "key": "API key",
+      "keyHint": "Leave empty = unchanged. Sent as `Authorization: Bearer <key>`. Env `CHAT_KEY`/`VISION_KEY` takes precedence.",
+      "statusPollIntervalSec": "Status poll interval (sec)",
+      "statusPollIntervalSecHint": "How often the chat/vision endpoint is polled for status (dashboard)."
     },
     "mcp": {
       "title": "MCP",

@@ -7,6 +7,8 @@ const FIELDS = [
   { key: 'api', type: 'select', label: 'settings.chat.api', options: ['openai', 'ollama'] },
   { key: 'url', type: 'text', label: 'settings.chat.url', hint: 'settings.chat.urlHint' },
   { key: 'model', type: 'text', label: 'settings.chat.model' },
+  { key: 'key', type: 'password', label: 'settings.chat.key', hint: 'settings.chat.keyHint' },
+  { key: 'statusPollIntervalSec', type: 'number', label: 'settings.chat.statusPollIntervalSec', hint: 'settings.chat.statusPollIntervalSecHint', min: 1, step: 1 },
   { key: 'systemPrompt', type: 'textarea', label: 'settings.chat.systemPrompt', hint: 'settings.chat.systemPromptHint' },
 ];
 const FIELD_KEYS = FIELDS.map((f) => f.key);

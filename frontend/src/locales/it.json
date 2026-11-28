@@ -85,7 +85,16 @@
       "vision": "Vision",
       "status": "Status",
       "endpoint": "Endpoint",
-      "model": "Modello"
+      "model": "Modello",
+      "notConfigured": "Non configurato",
+      "reachable": "Raggiungibile",
+      "unreachable": "Non raggiungibile",
+      "pollInterval": "Intervallo poll",
+      "checked": "Ultimo controllo",
+      "modelFoundYes": "Trovato",
+      "modelFoundNo": "Non trovato",
+      "modelFoundUnknown": "—",
+      "modelFound": "Modello in elenco"
     },
     "files": {
       "title": "File",
@@ -320,14 +329,22 @@
       "urlHint": "URL API compatibile OpenAI (per openai).",
       "model": "Modello",
       "systemPrompt": "System prompt",
-      "systemPromptHint": "Il system prompt anteposto a ogni richiesta di chat."
+      "systemPromptHint": "Il system prompt anteposto a ogni richiesta di chat.",
+      "key": "API key",
+      "keyHint": "Lascia vuoto = invariato. Inviato come `Authorization: Bearer <key>`. La variabile d'ambiente `CHAT_KEY`/`VISION_KEY` ha la precedenza.",
+      "statusPollIntervalSec": "Intervallo poll stato (sec)",
+      "statusPollIntervalSecHint": "Ogni quanto l'endpoint chat/vision viene interrogato per lo stato (dashboard)."
     },
     "vision": {
       "title": "Vision",
       "api": "API (openai/ollama)",
       "url": "URL",
       "urlHint": "URL API compatibile OpenAI (per openai). Stesso endpoint del Chat.",
-      "model": "Modello"
+      "model": "Modello",
+      "key": "API key",
+      "keyHint": "Lascia vuoto = invariato. Inviato come `Authorization: Bearer <key>`. La variabile d'ambiente `CHAT_KEY`/`VISION_KEY` ha la precedenza.",
+      "statusPollIntervalSec": "Intervallo poll stato (sec)",
+      "statusPollIntervalSecHint": "Ogni quanto l'endpoint chat/vision viene interrogato per lo stato (dashboard)."
     },
     "mcp": {
       "title": "MCP",

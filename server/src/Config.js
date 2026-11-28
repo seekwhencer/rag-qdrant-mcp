@@ -42,6 +42,11 @@ const CHAT_PARAMS = {
     api: { env: 'CHAT_API', type: 'string', default: 'ollama' },
     url: { env: 'CHAT_URL', type: 'string', default: '' },
     model: { env: 'CHAT_MODEL', type: 'string', default: '' },
+    // Bearer-Key für OpenAI-kompatible Endpunkte (z. B. Unsloth). Wird in config.json
+    // persistiert (gitignored) und maskiert in der UI zurückgegeben.
+    key: { env: 'CHAT_KEY', type: 'string', default: '' },
+    // Status-Polling-Intervall in Sekunden (Services auf der Dashboard-Seite).
+    statusPollIntervalSec: { env: 'CHAT_STATUS_POLL_INTERVAL_SEC', type: 'integer', default: 30 },
     systemPrompt: {
         env: 'LLM_SYSTEM_PROMPT',
         type: 'string',
@@ -57,6 +62,11 @@ const VISION_PARAMS = {
     api: { env: 'VISION_API', type: 'string', default: 'ollama' },
     url: { env: 'VISION_URL', type: 'string', default: '' },
     model: { env: 'VISION_MODEL', type: 'string', default: '' },
+    // Bearer-Key für OpenAI-kompatible Endpunkte (z. B. Unsloth). Wird in config.json
+    // persistiert (gitignored) und maskiert in der UI zurückgegeben.
+    key: { env: 'VISION_KEY', type: 'string', default: '' },
+    // Status-Polling-Intervall in Sekunden (Services auf der Dashboard-Seite).
+    statusPollIntervalSec: { env: 'VISION_STATUS_POLL_INTERVAL_SEC', type: 'integer', default: 30 },
 };
 
 /**
@@ -321,8 +331,9 @@ class Config extends EventEmitter {
             configPath: this.configPath,
             qdrant: { ...this.qdrant },
             embeddings: { ...this.embeddings },
-            chat: { ...this.chat },
-            vision: { ...this.vision },
+            // Feldauswahl: `key` wird maskiert zurückgegeben, nie der Klartext.
+            chat: { ...this.chat, key: this.chat.key ? '••••••' : '' },
+            vision: { ...this.vision, key: this.vision.key ? '••••••' : '' },
             mcp: { ...this.mcp },
             storage: { ...this.storage },
             // Passwort-Hygiene: `db.password` wird maskiert zurückgegeben, nie der Klartext.
@@ -384,6 +395,9 @@ class Config extends EventEmitter {
             errors.push('chat.api muss "openai" oder "ollama" sein');
         if (typeof c.url !== 'string') errors.push('chat.url muss ein String sein');
         if (typeof c.model !== 'string') errors.push('chat.model muss ein String sein');
+        if (typeof c.key !== 'string') errors.push('chat.key muss ein String sein');
+        if (!Number.isInteger(c.statusPollIntervalSec) || c.statusPollIntervalSec < 1)
+            errors.push('chat.statusPollIntervalSec muss eine Ganzzahl >= 1 sein');
         if (typeof c.systemPrompt !== 'string') errors.push('chat.systemPrompt muss ein String sein');
 
         const v = s.vision || {};
@@ -391,6 +405,9 @@ class Config extends EventEmitter {
             errors.push('vision.api muss "openai" oder "ollama" sein');
         if (typeof v.url !== 'string') errors.push('vision.url muss ein String sein');
         if (typeof v.model !== 'string') errors.push('vision.model muss ein String sein');
+        if (typeof v.key !== 'string') errors.push('vision.key muss ein String sein');
+        if (!Number.isInteger(v.statusPollIntervalSec) || v.statusPollIntervalSec < 1)
+            errors.push('vision.statusPollIntervalSec muss eine Ganzzahl >= 1 sein');
 
         const m = s.mcp || {};
         if (typeof m.enabled !== 'boolean') errors.push('mcp.enabled muss ein Boolean sein');
@@ -524,6 +541,10 @@ class Config extends EventEmitter {
         // Secret-Hygiene: leerer oder maskierter API-Key = "unverändert"
         // (der echte Wert kommt ausschließlich aus der Env, nie aus der UI).
         if (p.docling && (p.docling.apiKey === '' || p.docling.apiKey === '••••••')) delete p.docling.apiKey;
+        // Secret-Hygiene: leerer oder maskierter Key-Wert = "unverändert"
+        // (der echte Wert wird in config.json persistiert, nie aus dem UI-Patch verloren).
+        if (p.chat && (p.chat.key === '' || p.chat.key === '••••••')) delete p.chat.key;
+        if (p.vision && (p.vision.key === '' || p.vision.key === '••••••')) delete p.vision.key;
 
         // Deep-Merge für die verschachtelten Objekte
         const next = {
@@ -565,6 +586,10 @@ class Config extends EventEmitter {
         // Secret-Hygiene: der echte API-Key (aus der Env) bleibt erhalten;
         // der maskierte UI-Wert darf den Runtime-State nicht überschreiben.
         this.docling = { ...next.docling, apiKey: this.docling.apiKey };
+        // Maskierter UI-Wert darf den Runtime-State nicht überschreiben;
+        // der echte Key (config.json / Env) bleibt erhalten.
+        this.chat = { ...next.chat, key: (next.chat.key && next.chat.key !== '••••••') ? next.chat.key : this.chat.key };
+        this.vision = { ...next.vision, key: (next.vision.key && next.vision.key !== '••••••') ? next.vision.key : this.vision.key };
         this.search = { ...next.search };
 
         // Persistieren (config.json)

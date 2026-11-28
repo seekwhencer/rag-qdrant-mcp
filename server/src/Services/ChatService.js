@@ -11,10 +11,11 @@ class ChatService extends LlmService {
      * @param {string} [params.api='ollama'] - Chat API backend (openai/ollama)
      * @param {string} [params.url=''] - Chat server base URL
      * @param {string} [params.model=''] - Chat model name
+     * @param {string} [params.key=''] - Bearer token for authenticated endpoints
      * @param {Logger} [params.logger] - Logger instance
      */
-    constructor({ api = 'ollama', url = '', model = '', logger } = {}) {
-        super({ api, url, model, label: '[Chat]', logger });
+    constructor({ api = 'ollama', url = '', model = '', key = '', logger } = {}) {
+        super({ api, url, model, key, label: '[Chat]', logger });
     }
 
     /**
@@ -32,7 +33,7 @@ class ChatService extends LlmService {
                 model: options.model || cfg.modelName,
                 messages: messages,
                 ...options
-            });
+            }, { headers: { ...this._authHeaders() } });
 
             this.logger.log(this.label, 'CHOICES', res.data.choices);
 
@@ -44,7 +45,7 @@ class ChatService extends LlmService {
             messages: messages,
             stream: false,
             ...options
-        });
+        }, { headers: { ...this._authHeaders() } });
         return res.data.message.content;
     }
 
@@ -69,7 +70,7 @@ class ChatService extends LlmService {
         const url = (cfg.api === 'openai') ? `${base}/chat/completions` : `${base}/api/chat`;
         const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...this._authHeaders() },
             body: JSON.stringify(payload),
             signal
         });

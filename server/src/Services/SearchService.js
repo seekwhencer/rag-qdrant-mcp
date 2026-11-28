@@ -22,6 +22,7 @@ class SearchService {
      * @param {string} [params.chatApi] - Chat API (ollama/openai)
      * @param {string} [params.chatUrl] - Chat server URL
      * @param {string} [params.chatModel] - Chat model name
+     * @param {string} [params.chatKey] - Bearer token for authenticated chat endpoints
      * @param {string} [params.systemPrompt] - System prompt for the LLM
      * @param {number} [params.topK=20] - Number of returned results
      * @param {boolean} [params.rerankEnabled=true] - Enable heuristic reranking (config-driven)
@@ -43,6 +44,7 @@ class SearchService {
         chatApi,
         chatUrl,
         chatModel,
+        chatKey,
         systemPrompt,
         topK = 10,
         rerankEnabled = true,
@@ -64,7 +66,7 @@ class SearchService {
             logger: this.logger
         });
         this.chat = chat || new ChatService({
-            api: chatApi, url: chatUrl, model: chatModel,
+            api: chatApi, url: chatUrl, model: chatModel, key: chatKey,
             logger: this.logger
         });
     }

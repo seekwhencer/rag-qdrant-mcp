@@ -135,10 +135,14 @@ passed via `compose.yml` using a `.env` file:
 | `CHAT_API`         | Chat backend: `ollama` (default) posts to `{URL}/api/chat`, `openai` posts to `{URL}/chat/completions`               |
 | `CHAT_URL`         | Base URL of the chat LLM host                                                                                         |
 | `CHAT_MODEL`       | Chat model name                                                                                                       |
+| `CHAT_KEY`         | Bearer token sent as `Authorization: Bearer <key>` with chat requests (e.g. Unsloth). Persisted to `config.json`, masked in the UI |
 | `LLM_SYSTEM_PROMPT`| System prompt used by the chat LLM when generating RAG answers                                                        |
 | `VISION_API`       | Vision backend: `ollama` (default) posts to `{URL}/api/chat`, `openai` posts to `{URL}/chat/completions`             |
 | `VISION_URL`       | Base URL of the vision LLM host (same endpoint as chat)                                                               |
 | `VISION_MODEL`     | Vision model name                                                                                                     |
+| `VISION_KEY`       | Bearer token sent as `Authorization: Bearer <key>` with vision requests (e.g. Unsloth). Persisted to `config.json`, masked in the UI |
+| `CHAT_STATUS_POLL_INTERVAL_SEC` | How often the chat endpoint is polled for status, in seconds (default: `30`; shown live on the dashboard) |
+| `VISION_STATUS_POLL_INTERVAL_SEC` | How often the vision endpoint is polled for status, in seconds (default: `30`; shown live on the dashboard) |
 | `SEARCH_RERANK_ENABLED` | Heuristic reranking of retrieved chunks (`true`/`false`, default: `true`; see [Search](#search-rerank--citations)) |
 | `SEARCH_RERANK_BOOST`   | Score boost per keyword hit in headings/captions (default: `0.05`)                                          |
 | `SEARCH_CITATION_ENABLED` | Append a source list to RAG answers (`true`/`false`, default: `true`)                                     |
@@ -159,6 +163,22 @@ passed via `compose.yml` using a `.env` file:
 
 The older `LLM_URL`, `LLM_API` and `MODEL_NAME` variables are still supported as
 fallbacks for `EMBEDDINGS_URL`, `EMBEDDINGS_API` and `EMBEDDINGS_MODEL`.
+
+### Chat/Vision bearer keys
+
+`CHAT_KEY` / `VISION_KEY` (or the `chat.key` / `vision.key` fields in the Settings UI)
+are sent as `Authorization: Bearer <key>` with every chat/vision request — required for
+authenticated endpoints such as Unsloth (`sk-unsloth-...`). They are persisted to
+`config.json` (which is gitignored), reported masked (`••••••`) in the API and the UI,
+and locked by the environment variable when set. Leaving the key field empty on save
+means "unchanged".
+
+Both chat and vision are shown live on the Dashboard (Models card, Settings UI:
+**Settings → Chat** / **Settings → Vision**): the service polls the backend's models
+endpoint (`{base}/models` for `openai`, `{base}/api/tags` for `ollama` — same Bearer
+key as the requests) every `CHAT_STATUS_POLL_INTERVAL_SEC` / `VISION_STATUS_POLL_INTERVAL_SEC`
+seconds and reports reachability, whether the configured model is listed and the last
+check time. Config changes restart the polling immediately (no restart required).
 
 Default values are applied in memory when `config.json` is absent. The file is
 not written automatically; call `Config.saveDefaults()` (or run

@@ -7,6 +7,8 @@ const FIELDS = [
   { key: 'api', type: 'select', label: 'settings.vision.api', options: ['openai', 'ollama'] },
   { key: 'url', type: 'text', label: 'settings.vision.url', hint: 'settings.vision.urlHint' },
   { key: 'model', type: 'text', label: 'settings.vision.model' },
+  { key: 'key', type: 'password', label: 'settings.vision.key', hint: 'settings.vision.keyHint' },
+  { key: 'statusPollIntervalSec', type: 'number', label: 'settings.vision.statusPollIntervalSec', hint: 'settings.vision.statusPollIntervalSecHint', min: 1, step: 1 },
 ];
 const FIELD_KEYS = FIELDS.map((f) => f.key);
 
