@@ -19,10 +19,14 @@ UPDATE file_images fi
     SET fi.file_id = f.id;
 
 -- 4. `file_path` entfernen (Index + Spalte)
-ALTER TABLE file_images DROP INDEX idx_file_images_path, DROP COLUMN file_path;
+-- Reihenfolge: erst ALLE abhängigen Keys droppen (uq_file_images enthält file_path
+-- als HASH-Key), dann die Spalte droppen — kombiniert (DROP INDEX + DROP COLUMN
+-- in einem ALTER) schlägt unter MariaDB 11 mit "Key column 'file_path' doesn't exist" fehl.
+ALTER TABLE file_images DROP INDEX idx_file_images_path;
+ALTER TABLE file_images DROP INDEX uq_file_images;
+ALTER TABLE file_images DROP COLUMN file_path;
 
 -- 5. Unique-Key (file_id, image_name) statt (file_path, image_name)
-ALTER TABLE file_images DROP INDEX uq_file_images;
 ALTER TABLE file_images ADD UNIQUE KEY uq_file_images (file_id, image_name);
 
 -- 6. NOT NULL + FK + Index auf `file_id`

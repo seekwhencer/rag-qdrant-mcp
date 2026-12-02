@@ -584,6 +584,91 @@ describe('FileService', () => {
         expect(errorUpsert.path).toBe('a.txt');
     });
 
+    it('onQueueChange(cancel) → files-Zeile auf pending (await, kein Poll)', async () => {
+        const config = makeConfig();
+        const upserts = [];
+        const store = {
+            ...makeMockStore(),
+            upsert: (path, meta) => { upserts.push({ path, meta }); return Promise.resolve({}); }
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, queueStore: makeMockQueueStore(), processor, queue, watcher });
+        service._storeConnected = true;
+
+        const job = { id: 'job-1', path: 'a.txt', event: 'create', status: 'cancelled' };
+        await service.onQueueChange('cancel', job);
+
+        expect(upserts).toHaveLength(1);
+        expect(upserts[0].path).toBe('a.txt');
+        expect(upserts[0].meta.status).toBe('pending');
+        expect(upserts[0].meta.lastEvent).toBe(job.event);
+    });
+
+    it('onQueueChange(cancelled) → files-Zeile auf pending (await, kein Poll)', async () => {
+        const config = makeConfig();
+        const upserts = [];
+        const store = {
+            ...makeMockStore(),
+            upsert: (path, meta) => { upserts.push({ path, meta }); return Promise.resolve({}); }
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, queueStore: makeMockQueueStore(), processor, queue, watcher });
+        service._storeConnected = true;
+
+        const job = { id: 'job-1', path: 'a.txt', event: 'create', status: 'cancelled' };
+        await service.onQueueChange('cancelled', job);
+
+        expect(upserts).toHaveLength(1);
+        expect(upserts[0].path).toBe('a.txt');
+        expect(upserts[0].meta.status).toBe('pending');
+        expect(upserts[0].meta.lastEvent).toBe(job.event);
+    });
+
+    it('onQueueChange(cancel) mit delete-Event → kein Upsert (Skip-Delete)', async () => {
+        const config = makeConfig();
+        const upserts = [];
+        const store = {
+            ...makeMockStore(),
+            upsert: (path, meta) => { upserts.push({ path, meta }); return Promise.resolve({}); }
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, queueStore: makeMockQueueStore(), processor, queue, watcher });
+        service._storeConnected = true;
+
+        const job = { id: 'job-1', path: 'a.txt', event: 'delete', status: 'cancelled' };
+        await service.onQueueChange('cancel', job);
+
+        expect(upserts).toHaveLength(0);
+    });
+
+    it('onQueueChange(error) → files-Zeile auf error (await, kein Poll)', async () => {
+        const config = makeConfig();
+        const upserts = [];
+        const store = {
+            ...makeMockStore(),
+            upsert: (path, meta) => { upserts.push({ path, meta }); return Promise.resolve({}); }
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, queueStore: makeMockQueueStore(), processor, queue, watcher });
+        service._storeConnected = true;
+
+        const job = { id: 'job-err-1', path: 'b.txt', event: 'create', status: 'error', finishedAt: '2026-12-01T10:00:00.000Z' };
+        await service.onQueueChange('error', job);
+
+        expect(upserts).toHaveLength(1);
+        expect(upserts[0].path).toBe('b.txt');
+        expect(upserts[0].meta.status).toBe('error');
+        expect(upserts[0].meta.finishedAt).toBe('2026-12-01T10:00:00.000Z');
+    });
+
     it('Job enqueue/start → files-Zeile auf status pending/processing gesetzt (store.upsert)', async () => {
         // startOnServerStart=true → Queue NICHT pausiert → Dispatcher startet den Job.
         const config = makeConfig({ maxRetries: 0, retryDelaySec: 0, startOnServerStart: true });
@@ -741,7 +826,7 @@ describe('FileService Processor-Auswahl (Schritt 4)', () => {
     }
 
     function makeMockQdrant() {
-        return { upsert: async () => {}, deleteBySource: async () => {} };
+        return { upsertBatch: async () => {}, deleteBySource: async () => {} };
     }
 
     function makeLogger(logs) {
@@ -922,7 +1007,7 @@ describe('FileService Bild-Delegation (Schritt 4)', () => {
             database: makeMockDatabase(),
             store: makeMockStore(),
             embeddings: { embed: async () => [0.1, 0.2] },
-            qdrant: { upsert: async () => {}, deleteBySource: async () => {} },
+            qdrant: { upsertBatch: async () => {}, deleteBySource: async () => {} },
             watcher: makeMockWatcher(),
             images
         });

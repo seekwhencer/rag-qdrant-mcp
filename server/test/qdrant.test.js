@@ -181,6 +181,137 @@ describe('Qdrant', () => {
         await expect(q.ensureCollection([0.1])).resolves.toBeUndefined();
         expect(clientMock.createCollection).toHaveBeenCalledTimes(1);
     });
+
+    it('upsertBatch sends ONE client.upsert call for multiple points with deterministic ids and payloads', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([
+            { vector: [0.1, 0.2], text: 'hello', source: 'a.md', headings: ['H1'], page_numbers: [3], chunk_index: 0, captions: ['c'] },
+            { vector: [0.3, 0.4], text: 'world', source: 'b.md' }
+        ]);
+
+        expect(clientMock.upsert).toHaveBeenCalledTimes(1);
+        const [collection, payload] = clientMock.upsert.mock.calls[0];
+        expect(collection).toBe('research');
+        expect(payload.points).toHaveLength(2);
+
+        const hex1 = createHash('sha256').update('hello\0a.md').digest('hex');
+        const expectedId1 = `${hex1.slice(0, 8)}-${hex1.slice(8, 12)}-${hex1.slice(12, 16)}-${hex1.slice(16, 20)}-${hex1.slice(20, 32)}`;
+        expect(payload.points[0].id).toBe(expectedId1);
+        expect(payload.points[0].vector).toEqual([0.1, 0.2]);
+        expect(payload.points[0].payload).toEqual({
+            text: 'hello',
+            path: 'a.md',
+            source: 'a.md',
+            headings: ['H1'],
+            page_numbers: [3],
+            chunk_index: 0,
+            captions: ['c']
+        });
+
+        const hex2 = createHash('sha256').update('world\0b.md').digest('hex');
+        const expectedId2 = `${hex2.slice(0, 8)}-${hex2.slice(8, 12)}-${hex2.slice(12, 16)}-${hex2.slice(16, 20)}-${hex2.slice(20, 32)}`;
+        expect(payload.points[1].id).toBe(expectedId2);
+        expect(payload.points[1].vector).toEqual([0.3, 0.4]);
+        expect(payload.points[1].payload).toEqual({
+            text: 'world',
+            path: 'b.md',
+            source: 'b.md',
+            headings: [],
+            page_numbers: [],
+            chunk_index: null,
+            captions: []
+        });
+    });
+
+    it('upsertBatch defaults missing metadata to empty', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([{ vector: [0.1], text: 'x', source: 'x.md' }]);
+
+        const point = clientMock.upsert.mock.calls[0][1].points[0];
+        expect(point.payload.headings).toEqual([]);
+        expect(point.payload.page_numbers).toEqual([]);
+        expect(point.payload.chunk_index).toBeNull();
+        expect(point.payload.captions).toEqual([]);
+        expect(point.payload.path).toBe('x.md');
+    });
+
+    it('upsertBatch auto-creates the collection on a not-found error, then upserts', async () => {
+        clientMock.upsert
+            .mockRejectedValueOnce({ status: 404, message: 'Collection not found' })
+            .mockResolvedValueOnce(undefined);
+        clientMock.collectionExists.mockResolvedValue({ result: false });
+
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([{ vector: [0.1, 0.2], text: 'x', source: 'x.md' }]);
+
+        expect(clientMock.collectionExists).toHaveBeenCalledTimes(1);
+        expect(clientMock.createCollection).toHaveBeenCalledWith('research', {
+            vectors: { size: 2, distance: 'Cosine' }
+        });
+        expect(clientMock.upsert).toHaveBeenCalledTimes(2);
+    });
+
+    it('upsertBatch with an empty array is a no-op', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([]);
+        expect(clientMock.upsert).not.toHaveBeenCalled();
+    });
+
+    it('upsertBatch derives the same id for two points with identical text and source', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([
+            { vector: [0.1, 0.2], text: 'dup', source: 'a.md' },
+            { vector: [0.3, 0.4], text: 'dup', source: 'a.md' }
+        ]);
+
+        const payload = clientMock.upsert.mock.calls[0][1];
+        expect(payload.points).toHaveLength(2);
+        expect(payload.points[0].id).toBe(payload.points[1].id);
+
+        const hex = createHash('sha256').update('dup\0a.md').digest('hex');
+        const expectedId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+        expect(payload.points[0].id).toBe(expectedId);
+
+        expect(payload.points[0].vector).toEqual([0.1, 0.2]);
+        expect(payload.points[1].vector).toEqual([0.3, 0.4]);
+    });
+
+    it('upsertBatch stores source as path when path is omitted and prefers an explicit path', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([
+            { vector: [0.1], text: 'fallback', source: 'orig.md' },
+            { vector: [0.2], text: 'explicit', path: 'alias.md', source: 'orig.md' }
+        ]);
+
+        const payload = clientMock.upsert.mock.calls[0][1];
+        expect(payload.points[0].payload.path).toBe('orig.md');
+        expect(payload.points[0].payload.source).toBe('orig.md');
+        expect(payload.points[1].payload.path).toBe('alias.md');
+        expect(payload.points[1].payload.source).toBe('orig.md');
+    });
+
+    it('upsertBatch keeps the points in the exact input order', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([
+            { vector: [0.4, 0.5], text: 'zero', source: 'z.md' },
+            { vector: [0.1, 0.2], text: 'first', source: 'a.md' },
+            { vector: [0.3, 0.6], text: 'second', source: 'b.md' }
+        ]);
+
+        const payload = clientMock.upsert.mock.calls[0][1];
+        expect(payload.points).toHaveLength(3);
+        expect(payload.points.map((p) => p.vector)).toEqual([[0.4, 0.5], [0.1, 0.2], [0.3, 0.6]]);
+        expect(payload.points.map((p) => p.payload.text)).toEqual(['zero', 'first', 'second']);
+        expect(payload.points.map((p) => p.payload.source)).toEqual(['z.md', 'a.md', 'b.md']);
+
+        const expectedId = (text, source) => {
+            const hex = createHash('sha256').update(`${text}\0${source}`).digest('hex');
+            return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+        };
+        expect(payload.points[0].id).toBe(expectedId('zero', 'z.md'));
+        expect(payload.points[1].id).toBe(expectedId('first', 'a.md'));
+        expect(payload.points[2].id).toBe(expectedId('second', 'b.md'));
+    });
 });
 
 describe('Qdrant reconnect', () => {

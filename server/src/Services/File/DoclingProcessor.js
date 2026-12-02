@@ -20,21 +20,43 @@ function extFromMime(mime) {
     }
 }
 
+
+/**
+ * Klassifiziert docling-Fehler: 4xx (außer 408/429) → noRetry (FileQueue: kein Retry).
+ * Gemeinsam für sync- und async-Pfad (chunkAsync ruft ebenfalls auf).
+ * @param {Error} err
+ * @returns {Error} derselbe error-Objekt (mit noRetry gesetzt, falls zutreffend)
+ */
+function classifyDoclingError(err) {
+    const status = err?.response?.status;
+    if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        err.noRetry = true;
+    }
+    // FileQueue verbraucht err.noRetry: kein Retry, Job endet sofort als error (handleJobError in FileQueue.js).
+    return err;
+}
+
 /**
  * Echte Verarbeitung: docling-Chunking → Embeddings → Qdrant.
  *
  * - create/modify → Store-Update (size + status processing, docling-Felder reset) →
  *   chunk() (docling) → Bilder extrahieren + speichern (optional) →
- *   deleteBySource (Orphan-Schutz) → pro Chunk embed() + upsert() →
- *   Store-Update (status done, chunkCount, imageCount)
+ *   deleteBySource (Orphan-Schutz) → pro Chunk embed() → einen einzigen upsertBatch
+ *   (Fallback: Batches à config.docling.batchSize) → Store-Update (status done, chunkCount, imageCount)
+ * - Abort/Error mid-Loop → im Batch-Fallback (> 1 Batch) best-effort deleteBySource im
+ *   catch (Cleanup-Fehler werden geloggt, nie rethrown; Original-Fehler immer rethrown);
+ *   im Normalfall (ein einziger Upsert) wurde kein Punkt geschrieben → kein Cleanup
  * - Size wird VOR docling geschrieben → UI zeigt echte Größe, auch bei docling-Fehler
  *   (sonst size=NULL → "0 Bytes"); docling-Ergebnisse sind das Update danach.
  * - delete → deleteBySource (Chunks entfernen) → images.deleteByFile (optional) →
  *   markDeleted (Tombstone, geerbt)
  * - Race: File während Processing gelöscht (ENOENT) → wie delete behandeln
- * - Size-Limit: File > maxFileSizeMb → skipped (kein Fehler)
+ * - Size-Limit: File > maxFileSizeMb → skipped (kein Fehler) — Inklusiv-Cleanup:
+ *   Qdrant-Chunks + Bilder (optional) werden VOR dem Store-Upsert entfernt (status='skipped', chunkCount=0, imageCount=null)
  * - Abort: AbortSignal wird an axios übergeben + zwischen Chunks geprüft
  * - 4xx (außer 408/429) → err.noRetry = true (FileQueue: direkt error, kein Retry)
+ * - Opt-in Async-Pfad (`docling.async === true`, Default false): POST task → Poll →
+ *   Result; dieselbe `{ chunks, document }`-Shape; 4xx → noRetry (siehe chunkAsync)
  * - Bild-Extraktion ist optional (ImageStore injiziert + `docling.extractImages !== false`);
  *   `images.save()` wirft → Job-Retry (Qdrant ist zu diesem Zeitpunkt noch nicht angefasst)
  */
@@ -44,7 +66,7 @@ class DoclingProcessor extends FileProcessor {
      * @param {object} params.config - Config-Objekt mit `.storage` + `.docling`-Gruppe
      * @param {object} params.store - FileStore (upsert)
      * @param {object} params.embeddings - EmbeddingsService (embed)
-     * @param {object} params.qdrant - QdrantService (upsert, deleteBySource)
+     * @param {object} params.qdrant - QdrantService (upsertBatch, deleteBySource)
      * @param {object} [params.images] - ImageStore (save, deleteByFile) — optional, Bild-Extraktion
      * @param {Logger} [params.logger]
      */
@@ -53,8 +75,8 @@ class DoclingProcessor extends FileProcessor {
         if (!embeddings || typeof embeddings.embed !== 'function') {
             throw new Error('DoclingProcessor requires an embeddings service with an embed method');
         }
-        if (!qdrant || typeof qdrant.upsert !== 'function' || typeof qdrant.deleteBySource !== 'function') {
-            throw new Error('DoclingProcessor requires a qdrant service with upsert and deleteBySource methods');
+        if (!qdrant || typeof qdrant.upsertBatch !== 'function' || typeof qdrant.deleteBySource !== 'function') {
+            throw new Error('DoclingProcessor requires a qdrant service with upsertBatch and deleteBySource methods');
         }
         this.label = '[DoclingProcessor]';
         this.embeddings = embeddings;
@@ -97,7 +119,7 @@ class DoclingProcessor extends FileProcessor {
         return { status: 'deleted', path: job.path, event: job.event, size: null, entry };
     }
 
-    /** create/modify: chunk → Orphan-Schutz → embed+upsert → Store-Update. */
+    /** create/modify: chunk → Orphan-Schutz → embed (pro Chunk) → ein upsertBatch → Store-Update. */
     async processUpsert(job, signal, progress, { startedAt } = {}) {
         const t0 = Date.now();
         progress?.(`Starte Verarbeitung (${job.event})`);
@@ -125,6 +147,8 @@ class DoclingProcessor extends FileProcessor {
 
         const maxBytes = (this.config.storage.maxFileSizeMb ?? Infinity) * 1024 * 1024;
         if (stats.size > maxBytes) {
+            await this.qdrant.deleteBySource(job.path);
+            await this.images?.deleteByFile(job.path);
             const entry = await this.store.upsert(job.path, {
                 size: stats.size,
                 mtime: stats.mtime.toISOString(),
@@ -132,7 +156,9 @@ class DoclingProcessor extends FileProcessor {
                 status: 'skipped',
                 lastEvent: job.event,
                 startedAt,
-                finishedAt: new Date().toISOString()
+                finishedAt: new Date().toISOString(),
+                chunkCount: 0,
+                imageCount: null
             });
             progress?.('File übersprungen (zu groß)');
             this.logger.log(this.label, 'File übersprungen (zu groß)', {
@@ -185,12 +211,16 @@ class DoclingProcessor extends FileProcessor {
 
         await this.qdrant.deleteBySource(job.path);
 
+        // Points sammeln (Embed pro Chunk, Fortschritt/Abbruch unverändert)
+        const batchSize = this.doclingConfig.batchSize ?? 150;
+        const points = [];
         for (let i = 0; i < chunks.length; i++) {
             if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
             progress?.(`Embedding Chunk ${i + 1}/${chunks.length}…`);
             const vector = await this.embeddings.embed(chunks[i].text);
-            progress?.(`Upsert Chunk ${i + 1}/${chunks.length}…`);
-            await this.qdrant.upsert(vector, {
+            // Upsert-Progress wird NUR einmal am Ende geloggt (1 Call pro Datei)
+            points.push({
+                vector,
                 text: chunks[i].text,
                 path: job.path,
                 source: job.path,
@@ -199,6 +229,27 @@ class DoclingProcessor extends FileProcessor {
                 chunk_index: chunks[i].chunk_index,
                 captions: chunks[i].captions
             });
+        }
+
+        // 1 Upsert pro Datei (Fallback: Batches à batchSize)
+        if (points.length > 0) {
+            progress?.(`Upsert in Qdrant (${points.length} Chunks)…`);
+            try {
+                for (let i = 0; i < points.length; i += batchSize) {
+                    await this.qdrant.upsertBatch(points.slice(i, i + batchSize));
+                }
+            } catch (err) {
+                // Best-effort Cleanup NUR im Batch-Fallback (> 1 Batch) — sonst
+                // (Normalfall, ein einziger Upsert) wurden ohnehin keine Points geschrieben.
+                if (points.length > batchSize) {
+                    try {
+                        await this.qdrant.deleteBySource(job.path);
+                    } catch (cleanupErr) {
+                        this.logger.error(this.label, 'Cleanup (deleteBySource) im Fehler-Pfad fehlgeschlagen', { path: job.path, error: cleanupErr.message });
+                    }
+                }
+                throw err;
+            }
         }
 
         const entry = await this.store.upsert(job.path, {
@@ -223,29 +274,19 @@ class DoclingProcessor extends FileProcessor {
      * docling-Chunking via multipart POST. 4xx (außer 408/429) → noRetry.
      * Bei `extractImages !== false` werden zusätzlich die Bild-Felder gesendet
      * (Chunks UND konvertiertes Dokument in einer Response).
+     * Zweifach je nach config.docling.async: sync (POST /v1/chunk/hybrid/file)
+     * oder opt-in Async (POST /v1/chunk/hybrid/file/async → Poll → Result).
      * @param {object} job
      * @param {AbortSignal} [signal]
      * @returns {Promise<{chunks: object[], document: object|null}>}
      */
     async chunk(job, signal) {
-        const { url, apiKey, timeoutSec, maxTokens, useMarkdownTables, useMarkdownImages, ocr, extractImages, imagesScale } = this.doclingConfig;
-        const base = normalizeUrl(url);
-        const abs = this.resolvePath(job);
+        if (this.doclingConfig?.async === true) return this.chunkAsync(job, signal);
 
-        const form = new FormData();
-        const fileBuf = await readFile(abs);
-        form.append('files', new Blob([fileBuf]), basename(abs));
-        if (maxTokens > 0) form.append('chunking_max_tokens', String(maxTokens));
-        form.append('chunking_use_markdown_tables', String(useMarkdownTables));
-        form.append('chunking_use_markdown_images', String(useMarkdownImages));
-        form.append('chunking_merge_peers', 'true');
-        form.append('convert_do_ocr', String(ocr));
-        if (extractImages !== false) {
-            form.append('include_converted_doc', 'true');
-            form.append('convert_image_export_mode', 'embedded');
-            form.append('convert_include_images', 'true');
-            form.append('convert_images_scale', String(imagesScale ?? 1.0));
-        }
+        const { url, apiKey, timeoutSec } = this.doclingConfig;
+        const base = normalizeUrl(url);
+
+        const form = await this.buildChunkForm(job);
 
         try {
             const res = await axios.post(`${base}/v1/chunk/hybrid/file`, form, {
@@ -258,12 +299,133 @@ class DoclingProcessor extends FileProcessor {
                 document: res.data?.documents?.[0]?.content || null
             };
         } catch (err) {
-            const status = err?.response?.status;
-            if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
-                err.noRetry = true;
-            }
-            throw err;
+            throw classifyDoclingError(err);
         }
+    }
+
+    /**
+     * Opt-in Async-Chunking-Pfad (`docling.async === true`): POST task → Poll → Result.
+     * Selbe `{ chunks, document }`-Shape wie der Sync-Pfad. 4xx (außer 408/429) → noRetry.
+     * @param {object} job
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<{chunks: object[], document: object|null}>}
+     */
+    async chunkAsync(job, signal) {
+        const { url, apiKey, timeoutSec } = this.doclingConfig;
+        const base = normalizeUrl(url);
+
+        const form = await this.buildChunkForm(job);
+
+        try {
+            const res = await axios.post(`${base}/v1/chunk/hybrid/file/async`, form, {
+                headers: apiKey ? { 'X-Api-Key': apiKey } : {},
+                timeout: timeoutSec * 1000,
+                signal
+            });
+            const taskId = res?.data?.task_id;
+            if (!taskId) throw new Error('docling async: task_id missing in response');
+
+            const deadline = Date.now() + timeoutSec * 1000;
+            let consecutiveFailures = 0;
+            let status = null;
+            while (true) {
+                if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) throw new Error(`docling async: timeout nach ${timeoutSec}s`);
+
+                const waitSec = Math.max(1, Math.floor(remaining / 1000));
+
+                let pollData = null;
+                try {
+                    const pollRes = await axios.get(`${base}/v1/status/poll/${taskId}?wait=${waitSec}`, {
+                        headers: apiKey ? { 'X-Api-Key': apiKey } : {},
+                        timeout: waitSec * 1000 + 5000,
+                        signal
+                    });
+                    pollData = pollRes?.data ?? null;
+                    status = pollData?.task_status;
+                } catch (err) {
+                    if (signal?.aborted || err?.name === 'AbortError') throw new DOMException('Aborted', 'AbortError');
+                    consecutiveFailures += 1;
+                    if (consecutiveFailures >= 3) throw classifyDoclingError(err);
+                    const remainingNow = deadline - Date.now();
+                    if (remainingNow <= 0) throw new Error(`docling async: timeout nach ${timeoutSec}s`);
+                    await this.sleep(Math.min(5000, remainingNow), signal);
+                    continue;
+                }
+
+                if (status === 'success') break;
+                if (status === 'failure') {
+                    const detail = pollData?.error_message || pollData?.failure?.message || '';
+                    throw new Error(`docling async: task fehlgeschlagen${detail ? ': ' + detail : ''}`);
+                }
+                // pending / started / unbekannt
+                const remaining2 = deadline - Date.now();
+                if (remaining2 <= 0) throw new Error(`docling async: timeout nach ${timeoutSec}s`);
+                await this.sleep(Math.min(5000, remaining2), signal);
+            }
+
+            try {
+                const resultRes = await axios.get(`${base}/v1/result/${taskId}`, {
+                    headers: apiKey ? { 'X-Api-Key': apiKey } : {},
+                    timeout: timeoutSec * 1000,
+                    signal
+                });
+                const data = resultRes?.data;
+                return {
+                    chunks: data?.chunks || [],
+                    document: data?.documents?.[0]?.content || null
+                };
+            } catch (err) {
+                throw classifyDoclingError(err);
+            }
+        } catch (err) {
+            // task_id-missing-Fehler + AbortError + timeout + fehlgeschlagen werden nicht klassifiziert
+            if (err?.name === 'AbortError' || err?.message?.startsWith('docling async')) throw err;
+            throw classifyDoclingError(err);
+        }
+    }
+
+    /**
+     * Builds the multipart FormData for a chunk job (POST /v1/chunk/hybrid/file[/async]).
+     * `maxTokens > 0` → chunking_max_tokens. `extractImages !== false` → 4 Bild-Felder.
+     * @param {object} job
+     * @returns {Promise<FormData>}
+     */
+    async buildChunkForm(job) {
+        const { maxTokens, useMarkdownTables, useMarkdownImages, ocr, extractImages, imagesScale, mergePeers } = this.doclingConfig;
+        const abs = this.resolvePath(job);
+        const form = new FormData();
+        const fileBuf = await readFile(abs);
+        form.append('files', new Blob([fileBuf]), basename(abs));
+        if (maxTokens > 0) form.append('chunking_max_tokens', String(maxTokens));
+        form.append('chunking_use_markdown_tables', String(useMarkdownTables));
+        form.append('chunking_use_markdown_images', String(useMarkdownImages));
+        form.append('chunking_merge_peers', String(mergePeers ?? true));
+        form.append('convert_do_ocr', String(ocr));
+        if (extractImages !== false) {
+            form.append('include_converted_doc', 'true');
+            form.append('convert_image_export_mode', 'embedded');
+            form.append('convert_include_images', 'true');
+            form.append('convert_images_scale', String(imagesScale ?? 1.0));
+        }
+        return form;
+    }
+
+    /**
+     * Abortable sleep: awaits in 50ms slices, throws AbortError if the signal aborts.
+     * @param {number} ms
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<void>}
+     */
+    async sleep(ms, signal) {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            await new Promise((resolve) => setTimeout(resolve, Math.min(50, end - Date.now())));
+        }
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     }
 
     /**

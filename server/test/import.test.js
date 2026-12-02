@@ -12,6 +12,7 @@ vi.mock('mysql2/promise', () => ({
 }));
 
 import { importFiles, entryToParams, loadFilesJson, DEFAULT_BATCH_SIZE } from '../src/db/import.js';
+import { UPSERT_SQL } from '../src/Models/FileStore.js';
 
 // Fake-Pool + Fake-Connection (Transaktions-API wie in migrate.test.js).
 function makeFakePool() {
@@ -161,7 +162,8 @@ describe('entryToParams()', () => {
             '2026-11-15 22:00:05.000', // finishedAt
             null, // deletedAt
             5, // chunkCount
-            1234 // processingDurationMs
+            1234, // processingDurationMs
+            null // imageCount
         ]);
     });
 
@@ -179,8 +181,22 @@ describe('entryToParams()', () => {
             null, // finishedAt
             null, // deletedAt
             null, // chunkCount
-            null // processingDurationMs
+            null, // processingDurationMs
+            null // imageCount
         ]);
+    });
+
+    it('maps imageCount through (13 columns, aligned with UPSERT_SQL)', () => {
+        const params = entryToParams('img.pdf', { path: 'img.pdf', imageCount: 7 });
+        expect(params[12]).toBe(7);
+        expect(params).toHaveLength(13);
+    });
+
+    it('produces the same number of params as UPSERT_SQL placeholders', () => {
+        const placeholders = (UPSERT_SQL.match(/\?/g) || []).length;
+        const params = entryToParams('a.txt', { path: 'a.txt' });
+        expect(params).toHaveLength(placeholders);
+        expect(placeholders).toBe(13);
     });
 });
 

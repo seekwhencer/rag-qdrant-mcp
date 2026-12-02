@@ -265,8 +265,6 @@
       "portHint": "Änderungen erfordern einen Neustart.",
       "verbose": "Ausführliche Protokollierung",
       "verboseHint": "Detailliertere Server-Logs.",
-      "searchTopK": "Suche Top-K",
-      "searchTopKHint": "Anzahl der von der Suche zurückgegebenen Ergebnisse.",
       "dataDir": "Data-Ordner",
       "dataDirHint": "Ordner für die JSON-Store-Datei (files.json). Wechsel wirkt zur Laufzeit.",
       "dataDirPlaceholder": "z. B. /app/data"
@@ -302,6 +300,8 @@
       "useMarkdownImagesHint": "Bild-Referenzen in Chunks einbetten.",
       "ocr": "OCR",
       "ocrHint": "OCR für Bitmap-Inhalte (langsam, aber nötig für gescannte Dokumente).",
+      "mergePeers": "Peers mergen",
+      "mergePeersHint": "Unterdimensionierte Chunks mit gleicher Überschrift mergen (docling-HybridChunker-Option).",
       "extractImages": "Bild-Extraktion",
       "extractImagesHint": "Bilder aus Dokumenten extrahieren und speichern (aus = keine Bild-Extraktion).",
       "imagesScale": "Bild-Skalierung",
@@ -311,7 +311,11 @@
       "minImageHeight": "Min. Bildhöhe",
       "minImageHeightHint": "Bilder kürzer als dieser Wert (px) werden verworfen (Icons/Rauschen).",
       "maxImagesPerFile": "Max. Bilder pro Datei",
-      "maxImagesPerFileHint": "Obergrenze der extrahierten Bilder pro Datei (0 = keine Grenze)."
+      "maxImagesPerFileHint": "Obergrenze der extrahierten Bilder pro Datei (0 = keine Grenze).",
+      "batchSize": "Batch-Größe",
+      "batchSizeHint": "Max. Points pro Qdrant-Upsert-Call (1–1000). 1 Call deckt bis zu batchSize Points ab; größere Dateien werden in Batches aufgeteilt.",
+      "async": "Async-Chunking",
+      "asyncHint": "Nutzt den docling-Async-Endpunkt (POST /v1/chunk/hybrid/file/async) mit Polling statt des Sync-Requests. Langsamer pro Datei, blockiert aber keinen Queue-Slot. Default: aus."
     },
     "embeddings": {
       "title": "Embeddings",
@@ -353,7 +357,24 @@
       "pathHint": "MCP-Endpunkt-Pfad (muss mit / beginnen).",
       "allowedHosts": "Erlaubte Hosts",
       "allowedHostsHint": "Komma-getrennte Liste erlaubter MCP-Hosts.",
-      "allowedHostsPlaceholder": "z. B. localhost, 192.168.1.10"
+      "allowedHostsPlaceholder": "z. B. localhost, 192.168.1.10",
+      "tools": {
+        "title": "Tools",
+        "activeCount": "{{active}} von {{total}} aktiv",
+        "activateAll": "Alle aktivieren",
+        "deactivateAll": "Alle deaktivieren",
+        "resetToDefault": "Zurücksetzen",
+        "resetToDefaultHint": "Auf Standard zurücksetzen",
+        "customized": "angepasst",
+        "descriptionLabel": "Beschreibung",
+        "paramsLabel": "Parameter",
+        "dependenciesLabel": "Abhängigkeiten",
+        "requiresImages": "nur mit Images-Service",
+        "defaultsLabel": "Standardbeschreibung",
+        "empty": "Keine MCP-Tools verfügbar.",
+        "active": "Aktiv",
+        "inactive": "Inaktiv"
+      }
     },
     "storage": {
       "title": "Datei-Verwaltung",
@@ -385,6 +406,8 @@
     },
     "search": {
       "title": "Suche",
+      "topK": "Suche Top-K",
+      "topKHint": "Anzahl der von der Suche zurückgegebenen Ergebnisse.",
       "rerankEnabled": "Reranking aktiviert",
       "rerankEnabledHint": "Sortiert Treffer anhand der Chunk-Metadaten (Headings, Captions) neu.",
       "rerankBoost": "Rerank-Boost-Faktor",

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const axiosMock = vi.hoisted(() => ({ post: vi.fn() }));
+const axiosMock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('axios', () => ({ default: axiosMock }));
 
 import { DoclingProcessor } from '../src/Services/File/DoclingProcessor.js';
@@ -49,7 +49,7 @@ function makeEnv({ maxFileSizeMb = 1024 } = {}) {
     const store = makeFakeStore();
     const embeddings = { embed: vi.fn().mockResolvedValue([0.1, 0.2]) };
     const qdrant = {
-        upsert: vi.fn().mockResolvedValue(undefined),
+        upsertBatch: vi.fn().mockResolvedValue(undefined),
         deleteBySource: vi.fn().mockResolvedValue(undefined)
     };
     const logger = { log: vi.fn(), error: vi.fn() };
@@ -87,6 +87,7 @@ function makePicture({ page = 1, captions = [], width = 200, height = 150, mime 
 
 beforeEach(() => {
     axiosMock.post.mockReset();
+    axiosMock.get.mockReset();
 });
 
 afterEach(() => {
@@ -120,12 +121,16 @@ describe('DoclingProcessor', () => {
         expect(embeddings.embed).toHaveBeenCalledTimes(2);
         expect(embeddings.embed).toHaveBeenNthCalledWith(1, 'chunk1');
         expect(embeddings.embed).toHaveBeenNthCalledWith(2, 'chunk2');
-        expect(qdrant.upsert).toHaveBeenCalledTimes(2);
-        expect(qdrant.upsert).toHaveBeenNthCalledWith(1, [0.1, 0.2], {
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(1);
+        const [batch] = qdrant.upsertBatch.mock.calls[0];
+        expect(batch).toHaveLength(2);
+        expect(batch[0]).toEqual({
+            vector: [0.1, 0.2],
             text: 'chunk1', path: 'a.pdf', source: 'a.pdf',
             headings: ['H1'], page_numbers: [1], chunk_index: 0, captions: []
         });
-        expect(qdrant.upsert).toHaveBeenNthCalledWith(2, [0.1, 0.2], {
+        expect(batch[1]).toEqual({
+            vector: [0.1, 0.2],
             text: 'chunk2', path: 'a.pdf', source: 'a.pdf',
             headings: ['H2'], page_numbers: [2], chunk_index: 1, captions: ['c']
         });
@@ -144,7 +149,7 @@ describe('DoclingProcessor', () => {
 
         expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
         expect(qdrant.deleteBySource).toHaveBeenCalledWith('a.pdf');
-        expect(qdrant.deleteBySource.mock.invocationCallOrder[0]).toBeLessThan(qdrant.upsert.mock.invocationCallOrder[0]);
+        expect(qdrant.deleteBySource.mock.invocationCallOrder[0]).toBeLessThan(qdrant.upsertBatch.mock.invocationCallOrder[0]);
     });
 
     it('force: bereits done + mtime unverändert → NEU verarbeiten (kein Skip, deleteBySource + upsert)', async () => {
@@ -168,7 +173,7 @@ describe('DoclingProcessor', () => {
         expect(result.status).toBe('done');
         expect(axiosMock.post).toHaveBeenCalledTimes(1);
         expect(qdrant.deleteBySource).toHaveBeenCalledWith('a.pdf');
-        expect(qdrant.upsert).toHaveBeenCalledTimes(1);
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(1);
     });
 
     it('ohne force: bereits done + mtime unverändert → skipped (kein docling-Call)', async () => {
@@ -189,7 +194,7 @@ describe('DoclingProcessor', () => {
 
         expect(result.status).toBe('skipped');
         expect(axiosMock.post).not.toHaveBeenCalled();
-        expect(qdrant.upsert).not.toHaveBeenCalled();
+        expect(qdrant.upsertBatch).not.toHaveBeenCalled();
     });
 
     it('delete: Chunks entfernen + Tombstone', async () => {
@@ -256,9 +261,31 @@ describe('DoclingProcessor', () => {
 
         expect(result.status).toBe('skipped');
         expect(axiosMock.post).not.toHaveBeenCalled();
-        expect(qdrant.upsert).not.toHaveBeenCalled();
+        expect(qdrant.upsertBatch).not.toHaveBeenCalled();
+        expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
+        expect(qdrant.deleteBySource).toHaveBeenCalledWith('big.bin');
         const entry = await store.get('big.bin');
         expect(entry.status).toBe('skipped');
+        expect(entry.chunkCount).toBe(0);
+    });
+
+    it('Size-Limit: Skip-Cleanup mit Bildern → deleteBySource + images.deleteByFile + Store skipped (chunkCount=0, imageCount=null)', async () => {
+        const { dir, config, store, qdrant } = makeEnv({ maxFileSizeMb: 1 });
+        writeFileSync(join(dir, 'big.bin'), Buffer.alloc(2.5 * 1024 * 1024));
+        const images = makeFakeImages();
+        const processor = new DoclingProcessor({ config, store, embeddings: { embed: vi.fn() }, qdrant, images });
+        const result = await processor.process(makeJob('big.bin', 'create'));
+
+        expect(result.status).toBe('skipped');
+        expect(axiosMock.post).not.toHaveBeenCalled();
+        expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
+        expect(qdrant.deleteBySource).toHaveBeenCalledWith('big.bin');
+        expect(images.deleteByFile).toHaveBeenCalledTimes(1);
+        expect(images.deleteByFile).toHaveBeenCalledWith('big.bin');
+        const entry = await store.get('big.bin');
+        expect(entry.status).toBe('skipped');
+        expect(entry.chunkCount).toBe(0);
+        expect(entry.imageCount).toBeNull();
     });
 
     it('docling 500: process() rejectet (retrybar, kein noRetry)', async () => {
@@ -304,7 +331,7 @@ describe('DoclingProcessor', () => {
 
         expect(result.status).toBe('done');
         expect(embeddings.embed).not.toHaveBeenCalled();
-        expect(qdrant.upsert).not.toHaveBeenCalled();
+        expect(qdrant.upsertBatch).not.toHaveBeenCalled();
         const entry = await store.get('empty.pdf');
         expect(entry.chunkCount).toBe(0);
     });
@@ -354,6 +381,48 @@ describe('DoclingProcessor', () => {
         expect(entries.convert_image_export_mode).toBeUndefined();
         expect(entries.convert_include_images).toBeUndefined();
         expect(entries.convert_images_scale).toBeUndefined();
+    });
+
+    it('chunk(): sendet chunking_merge_peers=true wenn mergePeers=true', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.mergePeers = true;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await processor.chunk(makeJob('a.pdf', 'create'));
+
+        const form = axiosMock.post.mock.calls[0][1];
+        const entries = Object.fromEntries(form.entries());
+        expect(entries.chunking_merge_peers).toBe('true');
+    });
+
+    it('chunk(): sendet chunking_merge_peers=false wenn mergePeers=false', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.mergePeers = false;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await processor.chunk(makeJob('a.pdf', 'create'));
+
+        const form = axiosMock.post.mock.calls[0][1];
+        const entries = Object.fromEntries(form.entries());
+        expect(entries.chunking_merge_peers).toBe('false');
+    });
+
+    it('chunk(): sendet chunking_merge_peers=true wenn mergePeers nicht gesetzt (Backward-Compat)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        // AltConfig ohne mergePeers (makeEnv setzt es nicht) → Default true
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await processor.chunk(makeJob('a.pdf', 'create'));
+
+        const form = axiosMock.post.mock.calls[0][1];
+        const entries = Object.fromEntries(form.entries());
+        expect(entries.chunking_merge_peers).toBe('true');
     });
 
     it('processUpsert: Bilder extrahieren + speichern (imageCount im Store)', async () => {
@@ -410,7 +479,7 @@ describe('DoclingProcessor', () => {
 
         expect(result.status).toBe('done');
         expect(embeddings.embed).toHaveBeenCalledTimes(1);
-        expect(qdrant.upsert).toHaveBeenCalledTimes(1);
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(1);
         expect(images.save).not.toHaveBeenCalled();
         const entry = await store.get('a.pdf');
         expect(entry.imageCount).toBe(0);
@@ -429,7 +498,7 @@ describe('DoclingProcessor', () => {
         const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images });
 
         await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toThrow('disk full');
-        expect(qdrant.upsert).not.toHaveBeenCalled();
+        expect(qdrant.upsertBatch).not.toHaveBeenCalled();
         // Neues Verhalten: Store wurde VOR docling mit size + status 'processing'
         // angelegt (kein "0 Bytes"); die docling-Ergebnisse (chunkCount) fehlen noch.
         const entry = await store.get('a.pdf');
@@ -512,5 +581,272 @@ describe('DoclingProcessor', () => {
         const images = processor.extractImages(document);
         expect(images).toHaveLength(3);
         expect(images.map((i) => i.name)).toEqual(['image_1.png', 'image_2.png', 'image_3.png']);
+    });
+
+    it('batchFallback: batchSize=1 → 1 upsertBatch-Call pro Punkt', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.batchSize = 1;
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] },
+            { text: 'chunk3', headings: [], page_numbers: [3], chunk_index: 2, captions: [] }
+        ] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const result = await processor.process(makeJob('a.pdf', 'create'));
+
+        expect(result.status).toBe('done');
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(3);
+        expect(qdrant.upsertBatch.mock.calls[0][0]).toHaveLength(1);
+        expect(qdrant.upsertBatch.mock.calls[0][0][0].text).toBe('chunk1');
+        expect(qdrant.upsertBatch.mock.calls[1][0]).toHaveLength(1);
+        expect(qdrant.upsertBatch.mock.calls[1][0][0].text).toBe('chunk2');
+        expect(qdrant.upsertBatch.mock.calls[2][0]).toHaveLength(1);
+        expect(qdrant.upsertBatch.mock.calls[2][0][0].text).toBe('chunk3');
+    });
+
+    it('batchFallback: batchSize=2 → 2 Calls (2 Points + 1 Punkt)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.batchSize = 2;
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] },
+            { text: 'chunk3', headings: [], page_numbers: [3], chunk_index: 2, captions: [] }
+        ] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const result = await processor.process(makeJob('a.pdf', 'create'));
+
+        expect(result.status).toBe('done');
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(2);
+        expect(qdrant.upsertBatch.mock.calls[0][0]).toHaveLength(2);
+        expect(qdrant.upsertBatch.mock.calls[0][0].map((p) => p.text)).toEqual(['chunk1', 'chunk2']);
+        expect(qdrant.upsertBatch.mock.calls[1][0]).toHaveLength(1);
+        expect(qdrant.upsertBatch.mock.calls[1][0][0].text).toBe('chunk3');
+    });
+
+    it('batchFallback: kein batchSize (Default 150) → 1 Call mit allen Points', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        // AltConfig ohne batchSize → Default 150 → 1 Call
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] }
+        ] } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const result = await processor.process(makeJob('a.pdf', 'create'));
+
+        expect(result.status).toBe('done');
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(1);
+        const [batch] = qdrant.upsertBatch.mock.calls[0];
+        expect(batch).toHaveLength(2);
+        expect(batch.map((p) => p.text)).toEqual(['chunk1', 'chunk2']);
+    });
+    it('abort während embed-Loop (nicht chunk()) → AbortError, 1× deleteBySource (pre-loop), kein upsert', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] }
+        ] } });
+
+        const controller = new AbortController();
+        embeddings.embed.mockImplementation(async () => {
+            controller.abort();
+            return [0.1];
+        });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await expect(processor.process(makeJob('a.pdf', 'create'), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+
+        expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
+        expect(qdrant.upsertBatch).not.toHaveBeenCalled();
+    });
+
+    it('batch-Fallback mid-loop: upsertBatch wirft im 2. Batch → Original-Fehler rethrown, 2× deleteBySource', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.batchSize = 1;
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] },
+            { text: 'chunk3', headings: [], page_numbers: [3], chunk_index: 2, captions: [] }
+        ] } });
+
+        const origError = new Error('Qdrant upsert failed');
+        qdrant.upsertBatch
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(origError);
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toBe(origError);
+
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(2);
+        expect(qdrant.deleteBySource).toHaveBeenCalledTimes(2);
+        expect(qdrant.deleteBySource).toHaveBeenCalledWith('a.pdf');
+    });
+
+    it('batch-Fallback: Cleanup (deleteBySource) wirft → Original-Fehler rethrown, Cleanup geloggt', async () => {
+        const { dir, config, store, embeddings, qdrant, logger } = makeEnv();
+        config.docling.batchSize = 1;
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] }
+        ] } });
+
+        const origError = new Error('Qdrant upsert failed');
+        qdrant.upsertBatch
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(origError);
+        qdrant.deleteBySource
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error('cleanup failed'));
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant, logger });
+        await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toBe(origError);
+
+        expect(qdrant.deleteBySource).toHaveBeenCalledTimes(2);
+        expect(logger.error).toHaveBeenCalledWith('[DoclingProcessor]', 'Cleanup (deleteBySource) im Fehler-Pfad fehlgeschlagen', { path: 'a.pdf', error: 'cleanup failed' });
+    });
+
+    it('Normalfall: single upsertBatch wirft → kein Cleanup (deleteBySource nur pre-loop), Original-Fehler rethrown', async () => {
+        const { dir, config, store, embeddings, qdrant, logger } = makeEnv();
+        writeFileSync(join(dir, 'a.pdf'), 'pdf-content');
+        axiosMock.post.mockResolvedValue({ data: { chunks: [
+            { text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+            { text: 'chunk2', headings: [], page_numbers: [2], chunk_index: 1, captions: [] }
+        ] } });
+
+        const origError = new Error('Qdrant upsert failed');
+        qdrant.upsertBatch.mockRejectedValue(origError);
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant, logger });
+        await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toBe(origError);
+
+        expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
+        expect(qdrant.upsertBatch).toHaveBeenCalledTimes(1);
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('chunk() async path', () => {
+    it('async: task_id → poll success → result → { chunks, document }', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.async = true;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+
+        axiosMock.post.mockResolvedValue({ data: { task_id: 'task-123' } });
+        axiosMock.get
+            .mockResolvedValueOnce({ data: { task_status: 'success' } })
+            .mockResolvedValueOnce({ data: {
+                chunks: [{ text: 'chunk1', headings: ['H1'], page_numbers: [1], chunk_index: 0, captions: [] }],
+                documents: [{ content: { json_content: { pictures: [] } } }]
+            } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const { chunks, document } = await processor.chunk(makeJob('a.pdf', 'create'));
+
+        expect(axiosMock.post).toHaveBeenCalledTimes(1);
+        expect(axiosMock.post.mock.calls[0][0]).toBe('http://docling:5001/v1/chunk/hybrid/file/async');
+        expect(axiosMock.get).toHaveBeenCalledTimes(2);
+        const pollUrl = axiosMock.get.mock.calls[0][0];
+        expect(pollUrl).toContain('task-123');
+        expect(pollUrl).toContain('wait=');
+        expect(axiosMock.get.mock.calls[1][0]).toContain('/v1/result/task-123');
+        expect(chunks).toHaveLength(1);
+        expect(chunks[0].text).toBe('chunk1');
+        expect(document).toEqual({ json_content: { pictures: [] } });
+    });
+
+    it('async: task failed → error (retryable, no noRetry)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.async = true;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+
+        axiosMock.post.mockResolvedValue({ data: { task_id: 'task-123' } });
+        axiosMock.get.mockResolvedValue({ data: { task_status: 'failure', error_message: 'boom' } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const err = await processor.chunk(makeJob('a.pdf', 'create')).catch((e) => e);
+
+        expect(err.message).toContain('boom');
+        expect(err.noRetry).toBeUndefined();
+        expect(axiosMock.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('async: 3 consecutive poll failures → throws (underlying error, no noRetry)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.async = true;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+
+        axiosMock.post.mockResolvedValue({ data: { task_id: 'task-123' } });
+        axiosMock.get.mockRejectedValue(Object.assign(new Error('Internal Server Error'), { response: { status: 500 } }));
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        processor.sleep = vi.fn().mockResolvedValue(undefined); // Backoff ausblenden → test schnell
+        const err = await processor.chunk(makeJob('a.pdf', 'create')).catch((e) => e);
+
+        expect(err.response?.status).toBe(500);
+        expect(err.noRetry).toBeUndefined();
+        expect(axiosMock.get).toHaveBeenCalledTimes(3);
+    });
+
+    it('async: abort während backoff sleep → AbortError', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.async = true;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+
+        const controller = new AbortController();
+        let abortFired = false;
+        axiosMock.post.mockResolvedValue({ data: { task_id: 'task-123' } });
+        axiosMock.get.mockImplementation(async () => {
+            if (!abortFired) {
+                abortFired = true;
+                controller.abort();
+                return { data: { task_status: 'pending' } };
+            }
+            throw new Error('should not reach second poll');
+        });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        await expect(processor.chunk(makeJob('a.pdf', 'create'), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+        expect(axiosMock.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('async: timeout → error', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.async = true;
+        config.docling.timeoutSec = 0.5;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+
+        axiosMock.post.mockResolvedValue({ data: { task_id: 'task-123' } });
+        axiosMock.get.mockResolvedValue({ data: { task_status: 'pending' } });
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const err = await processor.chunk(makeJob('a.pdf', 'create')).catch((e) => e);
+
+        expect(err.message).toContain('timeout');
+    });
+
+    it('async: result fetch failure propagates (no noRetry)', async () => {
+        const { dir, config, store, embeddings, qdrant } = makeEnv();
+        config.docling.async = true;
+        writeFileSync(join(dir, 'a.pdf'), 'content');
+
+        axiosMock.post.mockResolvedValue({ data: { task_id: 'task-123' } });
+        axiosMock.get
+            .mockResolvedValueOnce({ data: { task_status: 'success' } })
+            .mockRejectedValueOnce(Object.assign(new Error('Internal Server Error'), { response: { status: 500 } }));
+
+        const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+        const err = await processor.chunk(makeJob('a.pdf', 'create')).catch((e) => e);
+
+        expect(err.response?.status).toBe(500);
+        expect(err.noRetry).toBeUndefined();
+        expect(axiosMock.get).toHaveBeenCalledTimes(2);
     });
 });

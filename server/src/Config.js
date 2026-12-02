@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
+import { McpToolCatalog } from './Services/MCP/McpToolCatalog.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -76,6 +77,7 @@ const MCP_PARAMS = {
     enabled: { env: 'MCP_ENABLED', type: 'boolean', default: true },
     path: { env: 'MCP_PATH', type: 'string', default: '/mcp' },
     allowedHosts: { env: 'MCP_ALLOWED_HOSTS', type: 'array', default: [] },
+    tools: { type: 'object', default: {} },
 };
 
 /**
@@ -144,6 +146,13 @@ const DOCLING_PARAMS = {
     minImageHeight: { env: 'DOCLING_MIN_IMAGE_HEIGHT', type: 'integer', default: 100 },
     // Cap pro Datei (0 = kein Cap).
     maxImagesPerFile: { env: 'DOCLING_MAX_IMAGES_PER_FILE', type: 'integer', default: 50 },
+    // Unterdimensionierte Chunks mit gleicher Überschrift mergen (docling-HybridChunker-Option).
+    mergePeers: { env: 'DOCLING_MERGE_PEERS', type: 'boolean', default: true },
+    // Max. Points pro Qdrant-Upsert-Call (1 Call deckt bis zu batchSize Points ab; größere
+    // Dateien werden in Batches aufgeteilt). Verbrauch in Phase 2 (DoclingProcessor).
+    batchSize: { env: 'DOCLING_BATCH_SIZE', type: 'integer', default: 150 },
+    // Opt-in Async-Modus (Phase 4.1): POST /v1/chunk/hybrid/file/async + Poll + Ergebnis.
+    async: { env: 'DOCLING_ASYNC', type: 'boolean', default: false },
 };
 
 /**
@@ -209,6 +218,8 @@ class Config extends EventEmitter {
         this.db = this.resolveParams(DB_PARAMS, loaded?.db, 'db');
         this.docling = this.resolveParams(DOCLING_PARAMS, loaded?.docling, 'docling');
         this.search = this.resolveParams(SEARCH_PARAMS, loaded?.search, 'search');
+
+        this.mcpCatalog = new McpToolCatalog();
     }
 
     /**
@@ -329,12 +340,14 @@ class Config extends EventEmitter {
             dataDir: this.dataDir,
             // Read-only: Pfad der Config-Datei (CONFIG_PATH oder Default). Nur Anzeige in der UI.
             configPath: this.configPath,
+            // Read-only: katalog der MCP-Tools (UI-Anzeige). Niemals persistiert.
+            mcpCatalog: this.mcpCatalog.getCatalog(),
             qdrant: { ...this.qdrant },
             embeddings: { ...this.embeddings },
             // Feldauswahl: `key` wird maskiert zurückgegeben, nie der Klartext.
             chat: { ...this.chat, key: this.chat.key ? '••••••' : '' },
             vision: { ...this.vision, key: this.vision.key ? '••••••' : '' },
-            mcp: { ...this.mcp },
+            mcp: { ...this.mcp, tools: { ...this.mcp.tools } },
             storage: { ...this.storage },
             // Passwort-Hygiene: `db.password` wird maskiert zurückgegeben, nie der Klartext.
             db: { ...this.db, password: '••••••' },
@@ -416,6 +429,38 @@ class Config extends EventEmitter {
         if (!Array.isArray(m.allowedHosts) || m.allowedHosts.some((h) => typeof h !== 'string'))
             errors.push('mcp.allowedHosts muss ein Array aus Strings sein');
 
+        const mcpTools = m.tools;
+        if (mcpTools === undefined || mcpTools === null) {
+            // Default {} ist ok.
+        } else if (typeof mcpTools !== 'object' || Array.isArray(mcpTools)) {
+            errors.push('mcp.tools muss ein Objekt sein');
+        } else {
+            for (const [key, value] of Object.entries(mcpTools)) {
+                if (!this.mcpCatalog.has(key)) {
+                    errors.push(`mcp.tools.${key} ist kein bekanntes Tool`);
+                    continue;
+                }
+                if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+                    errors.push(`mcp.tools.${key} muss ein Objekt sein`);
+                    continue;
+                }
+                for (const field of Object.keys(value)) {
+                    if (field !== 'enabled' && field !== 'description') {
+                        errors.push(`mcp.tools.${key}.${field} ist ein unbekanntes Feld`);
+                    }
+                }
+                if (value.enabled !== undefined && typeof value.enabled !== 'boolean') {
+                    errors.push(`mcp.tools.${key}.enabled muss ein Boolean sein`);
+                }
+                if (value.description !== undefined && value.description !== null && typeof value.description !== 'string') {
+                    errors.push(`mcp.tools.${key}.description muss ein String sein`);
+                }
+                if (typeof value.description === 'string' && value.description.length > 500) {
+                    errors.push(`mcp.tools.${key}.description darf maximal 500 Zeichen lang sein`);
+                }
+            }
+        }
+
         const st = s.storage || {};
         if (typeof st.enabled !== 'boolean') errors.push('storage.enabled muss ein Boolean sein');
         if (typeof st.startOnServerStart !== 'boolean') errors.push('storage.startOnServerStart muss ein Boolean sein');
@@ -483,6 +528,11 @@ class Config extends EventEmitter {
             errors.push('docling.minImageHeight muss eine Ganzzahl >= 0 sein');
         if (!Number.isInteger(dl.maxImagesPerFile) || dl.maxImagesPerFile < 0)
             errors.push('docling.maxImagesPerFile muss eine Ganzzahl >= 0 sein');
+        if (typeof dl.mergePeers !== 'boolean')
+            errors.push('docling.mergePeers muss ein Boolean sein');
+        if (!Number.isInteger(dl.batchSize) || dl.batchSize < 1 || dl.batchSize > 1000)
+            errors.push('docling.batchSize muss eine Ganzzahl zwischen 1 und 1000 sein');
+        if (typeof dl.async !== 'boolean') errors.push('docling.async muss ein Boolean sein');
 
         const se = s.search || {};
         if (typeof se.rerankEnabled !== 'boolean')
@@ -524,6 +574,7 @@ class Config extends EventEmitter {
         // Env-gelockte Keys aus dem Patch entfernen (UI sendet ggf. komplette Drafts).
         const p = { ...patch };
         // configPath ist read-only (nur per CONFIG_PATH-Env änderbar) → immer verwerfen.
+        delete p.mcpCatalog;
         delete p.configPath;
         for (const k of Object.keys(this.envLocked.root)) delete p[k];
         p.qdrant = this.stripEnvLocked(patch.qdrant, 'qdrant');

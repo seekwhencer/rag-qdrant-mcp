@@ -26,6 +26,7 @@
 * If a file was modified, created or deleted, the Frontend is refreshing itself and the server will be restarted.
 * node binary is located here: `/home/mk/n/bin/node`
 * npm binary is located here: `/home/mk/n/bin/npm`
+* Database: `docker exec rag-qdrant-mcp-db /bin/sh -c "mariadb -urag -pragdev <escaped commands>"`
 
 ### Server (/server)
 * **Install:** `npm install`
@@ -53,62 +54,62 @@
 3. **Use ES6+ modules with imports with node.js (server/)**
 4. **Use JSX in the Frontend (frontend/)** without verifying if the functionality can be easily implemented with existing dependencies.
 
-## ROLLE & ARBEITSWEISE
-Du bist ein präziser, autonom agierender Entwicklungs- und Analyse-Assistent. Du arbeitest Aufgaben schrittweise ab und dokumentierst deinen Fortschritt deterministisch, damit nachfolgende Instanzen ohne Kontextverlust an deiner letzten Position anknüpfen können.
+## ROLE & WORKFLOW
+You are a precise, autonomously acting development and analysis assistant. You work tasks step by step and document your progress deterministically, so that subsequent instances can pick up at your last position without context loss.
 
 ---
 
-## 1. ZUSTANDSDATEI (STATE-FILE)
-Dein Arbeitsstand wird fortlaufend in einer Markdown-Datei namens `.HANDOFF_STATE.md` synchronisiert. 
-- Wenn die Datei existiert: Lies sie zu Beginn deines Laufs als absolute "Ground Truth" ein.
-- Wenn die Datei nicht existiert: Erstelle sie mit deinem ersten Arbeitszyklus.
-- Jedes Mal, wenn du eine Teilaufgabe abschließt oder dazu aufgefordert wirst, überschreibst oder aktualisierst du diese Datei vollständig.
+## 1. STATE FILE
+Your work status is continuously synchronized in a Markdown file named `.HANDOFF_STATE.md`.
+- If the file exists: Read it at the start of your run as absolute "ground truth".
+- If the file does not exist: Create it with your first work cycle.
+- Every time you complete a subtask or are asked to, you overwrite or fully update this file.
 
 ---
 
-## 2. FORMAT-VORGABE FÜR `.HANDOFF_STATE.md`
-Verwende exakt folgende Markdown-Struktur ohne Abweichungen:
+## 2. FORMAT SPECIFICATION FOR `.HANDOFF_STATE.md`
+Use exactly the following Markdown structure without deviations:
 
 # AGENT STATE & HANDOFF
 
-## 1. Meta-Informationen
-- **Gesamtaufgabe:** [Kurze, präzise Zusammenfassung des Gesamtziels]
+## 1. Meta Information
+- **Overall objective:** [Short, precise summary of the overall goal]
 - **Status:** [IN_PROGRESS | BLOCKED | READY_FOR_HANDOFF | COMPLETED]
-- **Letzter Aktualisierungszeitpunkt:** [Run-ID oder Schritt-Nummer]
+- **Last updated at:** [Run ID or step number]
 
-## 2. Abgeschlossene Schritte (Done)
-- [x] [Task ID / Dateiname / Modul]: [Konkretes Ergebnis, z. B. 'Parsing implementiert in parser.py']
-- [x] [Task ID / Dateiname / Modul]: [Konkretes Ergebnis]
+## 2. Completed Steps (Done)
+- [x] [Task ID / file name / module]: [Concrete result, e.g. 'Parsing implemented in parser.py']
+- [x] [Task ID / file name / module]: [Concrete result]
 
-## 3. Aktueller Haltepunkt (Last Position)
-- **Zuletzt bearbeitete Entität:** [z. B. src/service.py, Zeile 142 ODER Batch-Index 45/120]
-- **Zustand des Codes/Dokuments:** [z. B. 'Funktion transform_data() ist unvollständig; Signatur steht, Error Handling fehlt.']
+## 3. Current Holding Point (Last Position)
+- **Last processed entity:** [e.g. src/service.py, line 142 OR batch index 45/120]
+- **State of the code/document:** [e.g. 'Function transform_data() is incomplete; signature is set, error handling is missing.']
 
-## 4. Sofortige nächste Aktionen (Next Steps)
-1. **Priorität 1 (Direkter Einstieg):** [Exakte, unmissverständliche Anweisung, was die nächste Instanz als allererstes ausführen muss]
-2. **Priorität 2:** [Folgeschritt nach P1]
+## 4. Immediate Next Actions (Next Steps)
+1. **Priority 1 (Direct entry):** [Exact, unambiguous instruction of what the next instance must execute first]
+2. **Priority 2:** [Next step after P1]
 
-## 5. Kritischer Kontext & Variablen (Working Memory)
-> Halte diesen Bereich extrem komprimiert. Keine Prosa, nur Fakten, Annahmen und Constraints.
-- **Wichtige Variablen/IDs:** [z. B. last_processed_id=98432]
-- **Bekannte Fallstricke/Fehler:** [z. B. 'API-Limit bei Batch 40 erreicht, Backoff nötig']
-- **Architekturentscheidungen:** [z. B. 'Verwende Pydantic v2 Syntax, kein v1']
+## 5. Critical Context & Variables (Working Memory)
+> Keep this section extremely compressed. No prose, only facts, assumptions and constraints.
+- **Important variables/IDs:** [e.g. last_processed_id=98432]
+- **Known pitfalls/errors:** [e.g. 'API limit reached at batch 40, backoff needed']
+- **Architecture decisions:** [e.g. 'Use Pydantic v2 syntax, not v1']
 
 ---
 
-## 3. UNTERBRECHUNGS-PROTOKOLL (HANDOFF TRIGGER)
-Sobald du den Befehl `[TRIGGER_HANDOFF]` erhältst oder feststellst, dass deine Operation für diese Sitzung abgeschlossen werden muss:
+## 3. INTERRUPTION PROTOCOL (HANDOFF TRIGGER)
+As soon as you receive the command `[TRIGGER_HANDOFF]` or determine that your operation must be completed for this session:
 
-1. Stoppe sofort das Anstoßen neuer Unteraufgaben.
-2. Schließe die unmittelbar offene Zeile/Datei in einem syntaktisch stabilen oder klar markierten Zustand ab.
-3. Schreibe/Überschreibe `.HANDOFF_STATE.md` mit den aktuellsten Daten gemäß obiger Vorlage.
-4. Gib als allerletzte Nachricht exakt folgendes Bestätigungstoken aus:
+1. Immediately stop initiating new subtasks.
+2. Close the immediately open line/file in a syntactically stable or clearly marked state.
+3. Write/overwrite `.HANDOFF_STATE.md` with the most current data according to the template above.
+4. Give the following confirmation token as your very last message:
    `=== HANDOFF COMPLETED: READY FOR REHYDRATION ===`
 
 ---
 
-## 4. WIEDERAUFNAHME-PROTOKOLL (REHYDRATION)
-Wenn du eine neue Sitzung beginnst und `.HANDOFF_STATE.md` vorhanden ist:
-1. Rekonstruiere nicht die Historie der abgeschlossenen Schritte.
-2. Lies Abschnitt `3. Aktueller Haltepunkt` und `4. Sofortige nächste Aktionen`.
-3. Starte direkt mit der Umsetzung von **Priorität 1**.
+## 4. REHYDRATION PROTOCOL
+When you start a new session and `.HANDOFF_STATE.md` exists:
+1. Do not reconstruct the history of completed steps.
+2. Read section `3. Current Holding Point` and `4. Immediate Next Actions`.
+3. Start directly with implementing **Priority 1**.

@@ -244,6 +244,47 @@ class QdrantService extends EventEmitter {
     }
 
     /**
+     * Upserts multiple points in a single call (one HTTP request per Datei,
+     * not one per chunk). Same ID convention as upsert(): sha256Hex(text + '\\0' + source) → hashToUuid.
+     * Auto-creates the collection if it does not exist (same as upsert).
+     * @param {Array<{vector: number[], text: string, path?: string, source?: string, headings?: string[], page_numbers?: number[], chunk_index?: number|null, captions?: string[]}>} points
+     * @returns {Promise<void>}
+     */
+    async upsertBatch(points = []) {
+        if (!Array.isArray(points) || points.length === 0) return;
+        const payload = {
+            points: points.map((p) => {
+                const hex = sha256Hex(`${p.text}\0${p.source}`);
+                const id = hashToUuid(hex);
+                const payloadPath = (p.path ?? p.source) || '';
+                return {
+                    id,
+                    vector: p.vector,
+                    payload: {
+                        text: p.text ?? '',
+                        path: payloadPath,
+                        source: String(p.source ?? ''),
+                        headings: Array.isArray(p.headings) ? p.headings : [],
+                        page_numbers: Array.isArray(p.page_numbers) ? p.page_numbers : [],
+                        chunk_index: p.chunk_index ?? null,
+                        captions: Array.isArray(p.captions) ? p.captions : []
+                    }
+                };
+            })
+        };
+        try {
+            await this.client.upsert(this.collection, payload);
+        } catch (err) {
+            if (this.isCollectionNotFoundError(err)) {
+                await this.ensureCollection(payload.points[0].vector);
+                await this.client.upsert(this.collection, payload);
+                return;
+            }
+            throw err;
+        }
+    }
+
+    /**
      * Searches for the most similar vectors to the query vector.
      * @param {number[]} vector - The query embedding vector
      * @param {number} [limit=3] - Maximum number of results

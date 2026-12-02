@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Config } from '../src/Config.js';
+import { McpToolCatalog } from '../src/Services/MCP/McpToolCatalog.js';
 
 const missingPath = () => join(tmpdir(), `cfg-missing-${Math.random()}.json`);
 
@@ -139,7 +140,7 @@ describe('Config', () => {
             expect(written.qdrant).toEqual({ url: '', port: 80, collection: 'research', retryDelaySec: 10, maxRetries: 0 });
             expect(written.embeddings).toEqual({ api: 'ollama', url: '', host: '', model: 'nomic-embed-text' });
             expect(written.chat.api).toBe('ollama');
-            expect(written.mcp).toEqual({ enabled: true, path: '/mcp', allowedHosts: [] });
+            expect(written.mcp).toEqual({ enabled: true, path: '/mcp', allowedHosts: [], tools: {} });
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
@@ -246,6 +247,119 @@ describe('Config', () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+
+describe('Config mcp tools group', () => {
+    it('uses mcp.tools default {} when no config.json and no env overrides are present', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.mcp.tools).toEqual({});
+        const settings = config.getSettings();
+        expect(settings.mcp.enabled).toBe(true);
+        expect(settings.mcp.path).toBe('/mcp');
+        expect(settings.mcp.allowedHosts).toEqual([]);
+        expect(settings.mcp.tools).toEqual({});
+    });
+
+    it('persists a valid mcp.tools patch in config.json', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            const result = config.updateSettings({
+                mcp: { tools: { ask: { enabled: false, description: 'Custom answer' } } }
+            });
+            expect(result.applied).toContain('mcp');
+            expect(config.mcp.tools).toEqual({ ask: { enabled: false, description: 'Custom answer' } });
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcp.tools).toEqual({ ask: { enabled: false, description: 'Custom answer' } });
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects an unknown mcp.tools key with mcp.tools.<key>', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            const base = config.getSettings();
+            expect(config.validateSettings({
+                ...base,
+                mcp: { ...base.mcp, tools: { bogus_tool: { enabled: false } } }
+            }).some((e) => e.includes('mcp.tools.bogus_tool'))).toBe(true);
+            try {
+                config.updateSettings({ mcp: { tools: { bogus_tool: { enabled: false } } } });
+                throw new Error('expected updateSettings to throw');
+            } catch (err) {
+                expect(err.status).toBe(400);
+                expect(err.code).toBe('invalid_settings');
+                expect(err.message).toContain('mcp.tools.bogus_tool');
+            }
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects an mcp.tools description longer than 500 characters', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, tools: { ask: { description: 'x'.repeat(501) } } }
+        }).some((e) => e.includes('mcp.tools.ask.description') && e.includes('500'))).toBe(true);
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, tools: { ask: { description: 'x'.repeat(500) } } }
+        })).toEqual([]);
+    });
+
+    it('accepts an empty or null mcp.tools description (reset to catalog default)', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, tools: { ask: { description: '' } } }
+        })).toEqual([]);
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, tools: { ask: { description: null } } }
+        })).toEqual([]);
+    });
+
+    it('rejects unknown fields inside an mcp.tools entry', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, tools: { ask: { name: 'bogus' } } }
+        }).some((e) => e.includes('mcp.tools.ask.name'))).toBe(true);
+    });
+
+    it('mcpCatalog is read-only and is never persisted', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            config.updateSettings({ mcpCatalog: [{ name: 'bogus' }], mcp: { enabled: false } });
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcpCatalog).toBeUndefined();
+            expect(written.mcp.enabled).toBe(false);
+            const settings = config.getSettings();
+            expect(settings.mcpCatalog.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections', 'list_images', 'get_image']);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('getSettings exposes mcpCatalog from McpToolCatalog().getCatalog()', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const settings = config.getSettings();
+        expect(settings.mcpCatalog).toEqual(new McpToolCatalog().getCatalog());
+        const ask = settings.mcpCatalog.find((t) => t.name === 'ask');
+        expect(ask).toBeDefined();
+        expect(typeof ask.defaultDescription).toBe('string');
+        expect(ask.requiresImages).toBeUndefined();
+        expect(ask.requires).toEqual(['search']);
+        expect(ask.params[0].name).toBe('question');
     });
 });
 
@@ -698,6 +812,8 @@ describe('Config docling group', () => {
         expect(config.docling.url).toBe('');
         expect(config.docling.apiKey).toBe('');
         expect(config.docling.statusPollIntervalSec).toBe(30);
+        expect(config.docling.batchSize).toBe(150);
+        expect(config.docling.async).toBe(false);
     });
 
     it('lets env vars override docling values and locks them in the UI', () => {
@@ -746,7 +862,10 @@ describe('Config docling group', () => {
                 imagesScale: 1.0,
                 minImageWidth: 100,
                 minImageHeight: 100,
-                maxImagesPerFile: 50
+                maxImagesPerFile: 50,
+                mergePeers: true,
+                batchSize: 150,
+                async: false
             });
         } finally {
             rmSync(dir, { recursive: true, force: true });
@@ -966,6 +1085,27 @@ describe('Config docling group', () => {
         expect(config.validateSettings({ ...base, docling: { ...base.docling, maxImagesPerFile: 0 } })).toEqual([]);
     });
 
+    it('uses the mergePeers default (true)', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.docling.mergePeers).toBe(true);
+    });
+
+    it('lets env var override docling.mergePeers and locks it in the UI', () => {
+        const config = new Config({
+            CONFIG_PATH: missingPath(),
+            DOCLING_MERGE_PEERS: 'false'
+        });
+        expect(config.docling.mergePeers).toBe(false);
+        expect(config.getSettings().envLocked.docling.mergePeers).toBe('DOCLING_MERGE_PEERS');
+    });
+
+    it('validateSettings rejects a non-boolean docling.mergePeers', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, mergePeers: 'yes' } })
+            .some((e) => e.includes('docling.mergePeers'))).toBe(true);
+    });
+
     it('validateSettings rejects invalid docling image-extraction values', () => {
         const config = new Config({ CONFIG_PATH: missingPath() });
         const base = config.getSettings();
@@ -979,6 +1119,47 @@ describe('Config docling group', () => {
             .some((e) => e.includes('docling.minImageHeight'))).toBe(true);
         expect(config.validateSettings({ ...base, docling: { ...base.docling, maxImagesPerFile: -1 } })
             .some((e) => e.includes('docling.maxImagesPerFile'))).toBe(true);
+    });
+
+    it('uses the batchSize default (150)', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.docling.batchSize).toBe(150);
+    });
+
+    it('lets env var override docling.batchSize and locks it in the UI', () => {
+        const config = new Config({
+            CONFIG_PATH: missingPath(),
+            DOCLING_BATCH_SIZE: '42'
+        });
+        expect(config.docling.batchSize).toBe(42);
+        expect(config.getSettings().envLocked.docling.batchSize).toBe('DOCLING_BATCH_SIZE');
+    });
+
+    it('lets env var override docling.async and locks it in the UI', () => {
+        const config = new Config({
+            CONFIG_PATH: missingPath(),
+            DOCLING_ASYNC: 'true'
+        });
+        expect(config.docling.async).toBe(true);
+        expect(config.getSettings().envLocked.docling.async).toBe('DOCLING_ASYNC');
+    });
+
+    it('validateSettings rejects invalid docling.batchSize values', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, batchSize: 0 } })
+            .some((e) => e.includes('docling.batchSize'))).toBe(true);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, batchSize: 1001 } })
+            .some((e) => e.includes('docling.batchSize'))).toBe(true);
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, batchSize: 2.5 } })
+            .some((e) => e.includes('docling.batchSize'))).toBe(true);
+    });
+
+    it('validateSettings rejects a non-boolean docling.async', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, docling: { ...base.docling, async: 'yes' } })
+            .some((e) => e.includes('async'))).toBe(true);
     });
 });
 

@@ -12,11 +12,14 @@ const FIELDS = [
   { key: 'useMarkdownTables', type: 'checkbox', label: 'settings.docling.useMarkdownTables', hint: 'settings.docling.useMarkdownTablesHint' },
   { key: 'useMarkdownImages', type: 'checkbox', label: 'settings.docling.useMarkdownImages', hint: 'settings.docling.useMarkdownImagesHint' },
   { key: 'ocr', type: 'checkbox', label: 'settings.docling.ocr', hint: 'settings.docling.ocrHint' },
+  { key: 'mergePeers', type: 'checkbox', label: 'settings.docling.mergePeers', hint: 'settings.docling.mergePeersHint' },
   { key: 'extractImages', type: 'checkbox', label: 'settings.docling.extractImages', hint: 'settings.docling.extractImagesHint' },
   { key: 'imagesScale', type: 'number', label: 'settings.docling.imagesScale', hint: 'settings.docling.imagesScaleHint', min: 0.1, step: 0.1 },
   { key: 'minImageWidth', type: 'number', label: 'settings.docling.minImageWidth', hint: 'settings.docling.minImageWidthHint', min: 0, step: 1 },
   { key: 'minImageHeight', type: 'number', label: 'settings.docling.minImageHeight', hint: 'settings.docling.minImageHeightHint', min: 0, step: 1 },
   { key: 'maxImagesPerFile', type: 'number', label: 'settings.docling.maxImagesPerFile', hint: 'settings.docling.maxImagesPerFileHint', min: 0, step: 1 },
+  { key: 'batchSize', type: 'number', label: 'settings.docling.batchSize', hint: 'settings.docling.batchSizeHint', min: 1, max: 1000, step: 1 },
+  { key: 'async', type: 'checkbox', label: 'settings.docling.async', hint: 'settings.docling.asyncHint' },
 ];
 const FIELD_KEYS = FIELDS.map((f) => f.key);
 

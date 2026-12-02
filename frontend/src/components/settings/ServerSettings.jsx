@@ -7,7 +7,6 @@ const FIELDS = [
   { key: 'serverPort', type: 'number', label: 'settings.server.port', hint: 'settings.server.portHint', min: 1, max: 65535, step: 1 },
   { key: 'dataDir', type: 'text', label: 'settings.server.dataDir', hint: 'settings.server.dataDirHint', placeholder: 'settings.server.dataDirPlaceholder' },
   { key: 'verbose', type: 'checkbox', label: 'settings.server.verbose', hint: 'settings.server.verboseHint' },
-  { key: 'searchTopK', type: 'number', label: 'settings.server.searchTopK', hint: 'settings.server.searchTopKHint', min: 1, step: 1 },
 ];
 const FIELD_KEYS = FIELDS.map((f) => f.key);
 

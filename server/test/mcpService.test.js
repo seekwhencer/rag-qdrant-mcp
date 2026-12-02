@@ -35,6 +35,69 @@ describe('McpService', () => {
     beforeEach(() => {
         Object.keys(registered).forEach((k) => delete registered[k]);
     });
+
+    it('registers all tools with English catalog default descriptions when no config is set', () => {
+        const svc = makeServiceWithImages(makeImages());
+        svc.createServer();
+        expect(registered.ask.config.description).toBe('Answer a question based on the documents indexed in Qdrant (RAG). Uses vector search in Qdrant + LLM answer.');
+        expect(registered.search.config.description).toBe('Search the documents indexed in Qdrant using vector search. Returns raw hits without LLM.');
+        expect(registered.get_collections.config.description).toBe('List all Qdrant collections with name, point count and vector configuration.');
+        expect(registered.list_images.config.description).toBe('List all images extracted from a file (hash, page, caption, size). Call this first to learn available image hashes for get_image.');
+        expect(registered.get_image.config.description).toBe('Return an extracted image as an image resource, identified by hash (from list_images). The image is shown to the user; vision models see it when include_image=true.');
+    });
+
+    it('does not register list_images or get_image when images is missing', () => {
+        const svc = makeService();
+        svc.createServer();
+        expect(registered.list_images).toBeUndefined();
+        expect(registered.get_image).toBeUndefined();
+    });
+
+    it('does not register a tool disabled via mcp.tools.<tool>.enabled=false', () => {
+        const svc = new McpService({
+            search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+            images: makeImages(),
+            logger: { log: () => {}, error: () => {} },
+            config: { mcp: { tools: { ask: { enabled: false }, list_images: { enabled: false } } } }
+        });
+        svc.createServer();
+        expect(registered.ask).toBeUndefined();
+        expect(registered.list_images).toBeUndefined();
+        expect(registered.search).toBeDefined();
+        expect(registered.get_collections).toBeDefined();
+        expect(registered.get_image).toBeDefined();
+    });
+
+    it('uses the configured description override for a tool', () => {
+        const svc = new McpService({
+            search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+            logger: { log: () => {}, error: () => {} },
+            config: { mcp: { tools: { ask: { description: 'Custom ask description' } } } }
+        });
+        svc.createServer();
+        expect(registered.ask.config.description).toBe('Custom ask description');
+    });
+
+    it('falls back to the catalog default description when the configured description is empty', () => {
+        const svc = new McpService({
+            search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+            logger: { log: () => {}, error: () => {} },
+            config: { mcp: { tools: { ask: { description: '' }, search: { description: '   ' } } } }
+        });
+        svc.createServer();
+        expect(registered.ask.config.description).toBe('Answer a question based on the documents indexed in Qdrant (RAG). Uses vector search in Qdrant + LLM answer.');
+        expect(registered.search.config.description).toBe('Search the documents indexed in Qdrant using vector search. Returns raw hits without LLM.');
+    });
+
+    it('registers all tools when no config is provided at all', () => {
+        const svc = makeService();
+        svc.createServer();
+        expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'search']);
+        const svcWithImages = makeServiceWithImages(makeImages());
+        svcWithImages.createServer();
+        expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'get_image', 'list_images', 'search']);
+    });
+
     it('registers ask, search and get_collections', () => {
         const svc = makeService();
         svc.createServer();

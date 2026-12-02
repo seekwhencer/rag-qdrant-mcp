@@ -10,7 +10,7 @@ import { DashboardWebSocket } from '../WebSocket/DashboardWebSocket.js';
 import { FilesWebSocket } from '../WebSocket/FilesWebSocket.js';
 import { DashboardService } from '../Services/DashboardService.js';
 import { FileService } from '../Services/FileService.js';
-import { McpSessionsService } from '../Services/McpSessionsService.js';
+import { McpSessionsService } from '../Services/MCP/McpSessionsService.js';
 
 /**
  * Main router class that aggregates all server routes.

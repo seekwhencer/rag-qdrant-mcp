@@ -48,7 +48,7 @@ export class Server {
         });
 
         // MCP service
-        this.mcpService = new McpService({ search: this.search, images: this.imageStore, logger: this.logger });
+        this.mcpService = new McpService({ search: this.search, images: this.imageStore, logger: this.logger, config: this.config });
     }
 
     /**

@@ -265,8 +265,6 @@
       "portHint": "Changes require a restart.",
       "verbose": "Verbose logging",
       "verboseHint": "More detailed server logs.",
-      "searchTopK": "Search top-K",
-      "searchTopKHint": "Number of results returned by search.",
       "dataDir": "Data folder",
       "dataDirHint": "Folder for the JSON store file (files.json). Changes apply at runtime.",
       "dataDirPlaceholder": "e.g. /app/data"
@@ -302,6 +300,8 @@
       "useMarkdownImagesHint": "Embed image references in chunks.",
       "ocr": "OCR",
       "ocrHint": "OCR for bitmap content (slow, but needed for scanned documents).",
+      "mergePeers": "Merge peers",
+      "mergePeersHint": "Merge undersized chunks with the same heading (docling HybridChunker option).",
       "extractImages": "Image extraction",
       "extractImagesHint": "Extract and store images from documents (off = no image extraction).",
       "imagesScale": "Image scale",
@@ -311,7 +311,11 @@
       "minImageHeight": "Min. image height",
       "minImageHeightHint": "Images shorter than this (px) are discarded (icons/noise).",
       "maxImagesPerFile": "Max. images per file",
-      "maxImagesPerFileHint": "Cap on extracted images per file (0 = no cap)."
+      "maxImagesPerFileHint": "Cap on extracted images per file (0 = no cap).",
+      "batchSize": "Batch size",
+      "batchSizeHint": "Max. points per Qdrant upsert call (1–1000). 1 call covers up to batchSize points; larger files are split into batches.",
+      "async": "Async chunking",
+      "asyncHint": "Use the docling async endpoint (POST /v1/chunk/hybrid/file/async) with polling instead of the sync request. Slower per file, but does not block the queue slot. Default: off."
     },
     "embeddings": {
       "title": "Embeddings",
@@ -353,7 +357,24 @@
       "pathHint": "MCP endpoint path (must start with /).",
       "allowedHosts": "Allowed hosts",
       "allowedHostsHint": "Comma-separated list of allowed MCP hosts.",
-      "allowedHostsPlaceholder": "e.g. localhost, 192.168.1.10"
+      "allowedHostsPlaceholder": "e.g. localhost, 192.168.1.10",
+      "tools": {
+        "title": "Tools",
+        "activeCount": "{{active}} of {{total}} active",
+        "activateAll": "Activate all",
+        "deactivateAll": "Deactivate all",
+        "resetToDefault": "Reset",
+        "resetToDefaultHint": "Reset to default",
+        "customized": "customized",
+        "descriptionLabel": "Description",
+        "paramsLabel": "Parameters",
+        "dependenciesLabel": "Dependencies",
+        "requiresImages": "only with images service",
+        "defaultsLabel": "Default description",
+        "empty": "No MCP tools available.",
+        "active": "Active",
+        "inactive": "Inactive"
+      }
     },
     "storage": {
       "title": "File management",
@@ -385,6 +406,8 @@
     },
     "search": {
       "title": "Search",
+      "topK": "Search top-K",
+      "topKHint": "Number of results returned by search.",
       "rerankEnabled": "Rerank enabled",
       "rerankEnabledHint": "Re-ranks results using chunk metadata (headings, captions).",
       "rerankBoost": "Rerank boost factor",

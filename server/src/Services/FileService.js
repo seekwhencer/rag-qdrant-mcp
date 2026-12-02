@@ -39,6 +39,8 @@ function entryChanged(a, b) {
  * - Broadcast-Debounce ~100 ms (chokidar feuert bei Copy/Extract viele Events).
  * - Processing-Events (start/done/error/retry) in das bestehende Log-System
  *   (sichtbar im Logs-Dashboard).
+ * - files-Zeile: pending/processing/error markiert (cancelled/cancel → pending);
+ *   delete-Events werden übersprungen (Processor schreibt 'deleted').
  * - pause(), resume(), abort(), removeJob(id) → delegiert an Queue, danach refresh().
  * - Config-Change auf storage.root → Watcher neu starten (Initial-Scan auf neuem Root).
  * - Config-Change auf dataDir → Store auf neue Store-Datei umstellen (Runtime-Wechsel).
@@ -180,7 +182,9 @@ class FileService {
             this.config.on('change', this._configHandler);
         }
 
-        this._queueHandler = ({ type, job }) => this.onQueueChange(type, job);
+        this._queueHandler = ({ type, job }) => this.onQueueChange(type, job).catch((err) => {
+            this.logger.error(this.label, `onQueueChange failed: ${err.message}`);
+        });
         this.queue.on('change', this._queueHandler);
 
         // Progress-Zeilen: sofort broadcasten (kein Debounce) → echtes Realtime-Log.
@@ -773,10 +777,12 @@ class FileService {
     /**
      * Behandelt ein Queue-Change-Event: Processing-Events in das Log-System
      * + Queue in der DB synchronisieren + debounced Broadcast.
+     * files-Zeile: enqueue/retry/retry-errored → pending; cancel/cancelled → pending;
+     * start → processing; error → error (Processor schreibt nur Terminal-Status).
      * @param {string} type
      * @param {object} job
      */
-    onQueueChange(type, job) {
+    async onQueueChange(type, job) {
         if (type === 'start' || type === 'done' || type === 'error' || type === 'retry') {
             this.logger.log(this.label, `Job ${type}`, {
                 id: job.id,
@@ -791,28 +797,33 @@ class FileService {
         // Terminal-Status (done/skipped/deleted); ohne diesen Schritt bleibt die
         // files-Zeile im alten Status (z. B. 'done') während der Job wartet/läuft.
         if (type === 'enqueue' || type === 'retry') {
-            this._markFileStatus(job, 'pending').catch((err) => {
+            await this._markFileStatus(job, 'pending').catch((err) => {
                 this.logger.error(this.label, `mark file status failed: ${err.message}`);
             });
         } else if (type === 'start') {
-            this._markFileStatus(job, 'processing').catch((err) => {
+            await this._markFileStatus(job, 'processing').catch((err) => {
                 this.logger.error(this.label, `mark file status failed: ${err.message}`);
             });
         } else if (type === 'retry-errored') {
             // Batch: alle jetzt-pending Jobs auf 'pending' setzen.
             for (const j of this.queue.list()) {
                 if (j.status === 'pending') {
-                    this._markFileStatus(j, 'pending').catch((err) => {
+                    await this._markFileStatus(j, 'pending').catch((err) => {
                         this.logger.error(this.label, `mark file status failed: ${err.message}`);
                     });
                 }
             }
+        } else if (type === 'cancelled' || type === 'cancel') {
+            // Abort: pending Job → pending (Skip-Delete: _markFileStatus skippt delete-Events)
+            await this._markFileStatus(job, 'pending').catch((err) => {
+                this.logger.error(this.label, `mark file status failed: ${err.message}`);
+            });
         }
         // Job endgültig fehlgeschlagen → files-Zeile auf status 'error' setzen.
         // Der Processor macht bei Fehler KEINEN Store-Update (nur Success-Pfad) →
         // ohne diesen Schritt bleibt die files-Zeile im alten Status (z. B. 'done').
         if (type === 'error') {
-            this._markFileError(job).catch((err) => {
+            await this._markFileError(job).catch((err) => {
                 this.logger.error(this.label, `mark file error failed: ${err.message}`);
             });
         }

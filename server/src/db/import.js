@@ -51,7 +51,8 @@ export function entryToParams(relPath, entry) {
         toDbDatetime(entry.finishedAt),
         toDbDatetime(entry.deletedAt),
         entry.chunkCount ?? null,
-        entry.processingDurationMs ?? null
+        entry.processingDurationMs ?? null,
+        entry.imageCount ?? null
     ];
 }
 
