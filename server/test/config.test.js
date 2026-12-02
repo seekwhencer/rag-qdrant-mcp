@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Config } from '../src/Config.js';
+import { Config, DEFAULT_INSTRUCTIONS } from '../src/Config.js';
 import { McpToolCatalog } from '../src/Services/MCP/McpToolCatalog.js';
+import { McpPromptCatalog } from '../src/Services/MCP/McpPromptCatalog.js';
 
 const missingPath = () => join(tmpdir(), `cfg-missing-${Math.random()}.json`);
 
@@ -140,7 +141,7 @@ describe('Config', () => {
             expect(written.qdrant).toEqual({ url: '', port: 80, collection: 'research', retryDelaySec: 10, maxRetries: 0 });
             expect(written.embeddings).toEqual({ api: 'ollama', url: '', host: '', model: 'nomic-embed-text' });
             expect(written.chat.api).toBe('ollama');
-            expect(written.mcp).toEqual({ enabled: true, path: '/mcp', allowedHosts: [], tools: {} });
+            expect(written.mcp).toEqual({ enabled: true, path: '/mcp', allowedHosts: [], tools: {}, prompts: {}, instructions: DEFAULT_INSTRUCTIONS });
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
@@ -360,6 +361,192 @@ describe('Config mcp tools group', () => {
         expect(ask.requiresImages).toBeUndefined();
         expect(ask.requires).toEqual(['search']);
         expect(ask.params[0].name).toBe('question');
+    });
+});
+
+describe('Config mcp prompts group', () => {
+    it('uses mcp.prompts default {} when no config.json and no env overrides are present', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.mcp.prompts).toEqual({});
+        const settings = config.getSettings();
+        expect(settings.mcp.prompts).toEqual({});
+    });
+
+    it('persists a valid mcp.prompts patch in config.json', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            const result = config.updateSettings({
+                mcp: { prompts: { hallo_welt: { enabled: false, description: 'Custom greeting' } } }
+            });
+            expect(result.applied).toContain('mcp');
+            expect(config.mcp.prompts).toEqual({ hallo_welt: { enabled: false, description: 'Custom greeting' } });
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcp.prompts).toEqual({ hallo_welt: { enabled: false, description: 'Custom greeting' } });
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects an unknown mcp.prompts key with mcp.prompts.<key>', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            const base = config.getSettings();
+            expect(config.validateSettings({
+                ...base,
+                mcp: { ...base.mcp, prompts: { bogus_prompt: { enabled: false } } }
+            }).some((e) => e.includes('mcp.prompts.bogus_prompt'))).toBe(true);
+            try {
+                config.updateSettings({ mcp: { prompts: { bogus_prompt: { enabled: false } } } });
+                throw new Error('expected updateSettings to throw');
+            } catch (err) {
+                expect(err.status).toBe(400);
+                expect(err.code).toBe('invalid_settings');
+                expect(err.message).toContain('mcp.prompts.bogus_prompt');
+            }
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects an mcp.prompts description longer than 500 characters', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, prompts: { hallo_welt: { description: 'x'.repeat(501) } } }
+        }).some((e) => e.includes('mcp.prompts.hallo_welt.description') && e.includes('500'))).toBe(true);
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, prompts: { hallo_welt: { description: 'x'.repeat(500) } } }
+        })).toEqual([]);
+    });
+
+    it('accepts an empty or null mcp.prompts description (reset to catalog default)', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, prompts: { hallo_welt: { description: '' } } }
+        })).toEqual([]);
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, prompts: { hallo_welt: { description: null } } }
+        })).toEqual([]);
+    });
+
+    it('rejects unknown fields inside an mcp.prompts entry', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({
+            ...base,
+            mcp: { ...base.mcp, prompts: { hallo_welt: { name: 'bogus' } } }
+        }).some((e) => e.includes('mcp.prompts.hallo_welt.name'))).toBe(true);
+    });
+
+    it('mcpPromptCatalog is read-only and is never persisted', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            config.updateSettings({ mcpPromptCatalog: [{ name: 'bogus' }], mcp: { enabled: false } });
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcpPromptCatalog).toBeUndefined();
+            expect(written.mcp.enabled).toBe(false);
+            const settings = config.getSettings();
+            expect(settings.mcpPromptCatalog.map((p) => p.name)).toEqual(['hallo_welt']);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('getSettings exposes mcpPromptCatalog from McpPromptCatalog().getCatalog()', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const settings = config.getSettings();
+        expect(settings.mcpPromptCatalog).toEqual(new McpPromptCatalog().getCatalog());
+        const halloWelt = settings.mcpPromptCatalog.find((p) => p.name === 'hallo_welt');
+        expect(halloWelt).toBeDefined();
+        expect(typeof halloWelt.defaultDescription).toBe('string');
+        expect(halloWelt.params).toEqual([]);
+    });
+});
+
+describe('Config mcp instructions group', () => {
+    it('uses the helpful default instructions when no config.json and no env are present', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.mcp.instructions).toBe(DEFAULT_INSTRUCTIONS);
+        const settings = config.getSettings();
+        expect(settings.mcp.instructions).toBe(DEFAULT_INSTRUCTIONS);
+    });
+
+    it('lets MCP_INSTRUCTIONS env override the file value and the default', () => {
+        const { dir, cfgPath } = withTempConfig({ mcp: { instructions: 'file-value' } });
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath, MCP_INSTRUCTIONS: 'env-value' });
+            expect(config.mcp.instructions).toBe('env-value');
+            expect(config.getSettings().envLocked.mcp.instructions).toBe('MCP_INSTRUCTIONS');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('persists instructions to config.json via updateSettings', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            const result = config.updateSettings({ mcp: { instructions: 'hello' } });
+            expect(result.applied).toContain('mcp');
+            expect(config.mcp.instructions).toBe('hello');
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcp.instructions).toBe('hello');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('getSettings returns mcp.instructions in cleartext, even when env-locked', () => {
+        const config = new Config({ CONFIG_PATH: missingPath(), MCP_INSTRUCTIONS: 'env-value' });
+        expect(config.getSettings().mcp.instructions).toBe('env-value');
+    });
+
+    it('validateSettings accepts a string instructions value and an empty string', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, mcp: { ...base.mcp, instructions: 'ok' } })).toEqual([]);
+        expect(config.validateSettings({ ...base, mcp: { ...base.mcp, instructions: '' } })).toEqual([]);
+    });
+
+    it('validateSettings rejects a non-string instructions value', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, mcp: { ...base.mcp, instructions: 42 } })
+            .some((e) => e.includes('mcp.instructions'))).toBe(true);
+    });
+
+    it('saveDefaults writes mcp.instructions into config.json', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            config.saveDefaults();
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcp.instructions).toBe(DEFAULT_INSTRUCTIONS);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('updateSettings ignores an env-locked instructions field', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath, MCP_INSTRUCTIONS: 'env-locked-value' });
+            config.updateSettings({ mcp: { instructions: 'patched', enabled: false } });
+            expect(config.mcp.instructions).toBe('env-locked-value');
+            expect(config.mcp.enabled).toBe(false);
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.mcp.instructions).toBe('env-locked-value');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
-import { Search, MessageSquare, Plug, Server, ExternalLink } from 'lucide-react';
+import { Search, MessageSquare, Plug, Workflow, ExternalLink } from 'lucide-react';
 
-const FEATURE_ICONS = [Search, MessageSquare, Plug, Server];
+const FEATURE_ICONS = [Search, MessageSquare, Plug, Workflow];
 
 export default function AboutPage() {
   const { t } = useTranslation();
@@ -29,7 +29,7 @@ export default function AboutPage() {
           <h2 className="about__section-title">{t('about.features.title')}</h2>
           <div className="about__what-grid">
             {features.map((item, i) => {
-              const Icon = FEATURE_ICONS[i] || Server;
+              const Icon = FEATURE_ICONS[i] || Workflow;
               return (
                 <article key={item.title} className="about__what-card">
                   <span className="about__what-icon">

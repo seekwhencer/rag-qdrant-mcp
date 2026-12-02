@@ -3,6 +3,7 @@ import * as z from 'zod/v4';
 import { readFile } from 'node:fs/promises';
 import { noopLogger } from '../Utils/logger.js';
 import { McpToolCatalog } from './MCP/McpToolCatalog.js';
+import { McpPromptCatalog } from './MCP/McpPromptCatalog.js';
 
 /**
  * MCP service that registers tools for asking questions and searching.
@@ -15,12 +16,14 @@ class McpService {
      * @param {Logger} [params.logger] - Logger instance
      * @param {Config} [params.config] - Config (optional; mcp.tools Steuert enabled/description)
      * @param {McpToolCatalog} [params.catalog] - Katalog (optional; Tests können es injizieren)
+     * @param {McpPromptCatalog} [params.promptCatalog] - Prompt-Katalog (optional; Tests können es injizieren)
      */
-    constructor({ search, images, logger, config, catalog }) {
+    constructor({ search, images, logger, config, catalog, promptCatalog }) {
         this.search = search;
         this.images = images;
         this.config = config;
         this.catalog = catalog || new McpToolCatalog();
+        this.promptCatalog = promptCatalog || new McpPromptCatalog();
         this.mcpServer = null;
         this.label = '[MCP]';
         this.logger = logger || noopLogger();
@@ -161,14 +164,34 @@ class McpService {
     }
 
     /**
+     * Builds the per-prompt registration specs (argsSchema + handler).
+     * @returns {Record<string, { argsSchema?: z.ZodObject, handler: Function }>}
+     */
+    buildPromptRegistrations() {
+        return {
+            hallo_welt: {
+                handler: async () => ({
+                    messages: [
+                        {
+                            role: 'user',
+                            content: { type: 'text', text: 'Hallo Welt!' }
+                        }
+                    ]
+                })
+            }
+        };
+    }
+
+    /**
      * Creates and configures an MCP server with the configured tools.
      * @returns {McpServer}
      */
     createServer() {
-        this.mcpServer = new McpServer({
-            name: 'rag-qdrant-mcp',
-            version: '1.0.0'
-        });
+        const instructions = (this.config?.mcp?.instructions || '').trim();
+        this.mcpServer = new McpServer(
+            { name: 'rag-qdrant-mcp', version: '1.0.0' },
+            instructions ? { instructions } : undefined
+        );
 
         const registrations = this.buildToolRegistrations();
 
@@ -183,6 +206,23 @@ class McpService {
                 {
                     description: meta.description,
                     inputSchema: spec.inputSchema
+                },
+                spec.handler
+            );
+        }
+
+        const promptRegistrations = this.buildPromptRegistrations();
+
+        for (const entry of this.promptCatalog.getCatalog()) {
+            const meta = this.promptCatalog.resolveMeta(entry.name, this.config?.mcp);
+            if (!meta || meta.enabled === false) continue;
+            const spec = promptRegistrations[entry.name];
+            if (!spec) continue;
+            this.mcpServer.registerPrompt(
+                entry.name,
+                {
+                    description: meta.description,
+                    ...(spec.argsSchema ? { argsSchema: spec.argsSchema } : {})
                 },
                 spec.handler
             );

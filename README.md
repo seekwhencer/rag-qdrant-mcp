@@ -30,7 +30,7 @@ A Node.js service that provides **RAG** (Retrieval-Augmented Generation) over a
 [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server.
 
 - Vector search + LLM answers over the documents stored in Qdrant, with optional heuristic reranking and source citations.
-- An MCP server over [Streamable HTTP](https://modelcontextprotocol.io/docs/concepts/transports#streamable-http-transport) at `/mcp`, exposing `ask`, `search`, `get_collections`, `list_images` and `get_image` tools for use by AI assistants such as Claude Code, Cursor, or any MCP-compatible client.
+- An MCP server over [Streamable HTTP](https://modelcontextprotocol.io/docs/concepts/transports#streamable-http-transport) at `/mcp`, exposing `ask`, `search`, `get_collections`, `list_images` and `get_image` tools plus a `hallo_welt` prompt for use by AI assistants such as Claude Code, Cursor, or any MCP-compatible client.
 - A file pipeline that chunks documents via docling-serve, embeds them into Qdrant, and extracts images for on-demand retrieval.
 - A persistent, restart-safe processing queue backed by MariaDB with live progress logs.
 - A Vite + React web UI with a full settings panel (Server, Files, Database, Qdrant, Docling, Embeddings, Chat, Vision, MCP, Search, UI) served by the same Express server.
@@ -376,7 +376,24 @@ save means "unchanged".
   ```bash
   http://<host>:<port>/mcp
   ```
-- The server identifies as `rag-qdrant-mcp v1.0.0` and advertises `tools` capability.
+- The server identifies as `rag-qdrant-mcp v1.0.0` and advertises `tools` and `prompts` capabilities.
+
+### Server instructions
+
+The server sends an `instructions` block to every MCP client in the `initialize`
+response (and, context-dependently, in the `server/discover` response) describing
+how the server should be used. It is configurable under **Settings → MCP → Instructions**
+and is stored in `config.json` as `mcp.instructions` (sent to every client — it is
+not a secret, so it is shown in the UI in cleartext). The value is sent as-is
+(trimmed); an empty value omits the field entirely, so clients receive no
+`instructions` at all.
+
+The default is a helpful, tool-name-free Markdown text (see `DEFAULT_INSTRUCTIONS`
+in `server/src/Config.js`). It can be overridden with the `MCP_INSTRUCTIONS`
+environment variable — env wins over the file and the UI field becomes read-only.
+Note: multi-line instructions via env only work with a real newline env var
+(e.g. `docker run -e ...` or CI); they are not reliable in `.env` files. Prefer the
+UI editor.
 
 ### Tools
 
@@ -388,7 +405,21 @@ save means "unchanged".
 | `list_images`     | Lists the images extracted from a file (hash, page, caption, size). Takes a `source` (file path) argument. |
 | `get_image`       | Returns one extracted image as an image resource (visible to vision models). Takes a `hash` argument (from `list_images`). |
 
+### Prompts
+
+The server also advertises `prompts` — user-controlled, pre-built instruction templates
+(not model-invoked). They are configurable under **Settings → MCP → Prompts** and are
+stored in `config.json` as `mcp.prompts`: each prompt can be enabled/disabled per-client
+and given a custom description (defaults to the catalog text).
+
+| Prompt       | Description                                                              |
+| ------------ | ------------------------------------------------------------------------ |
+| `hallo_welt` | Test prompt that returns a fixed `Hallo Welt!` message. No arguments.     |
+
+Prompts are user-controlled: they are not called by the model but selected by the user.
+
 ### Example usage
+
 
 ```bash
 # Initialize MCP session (stateless HTTP)
@@ -410,6 +441,16 @@ curl -X POST http://localhost:3000/mcp \
 curl -X POST http://localhost:3000/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"question":"How do I configure the service?"}}}'
+
+# List available prompts
+curl -X POST http://localhost:3000/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":5,"method":"prompts/list","params":{}}'
+
+# Get the hallo_welt prompt
+curl -X POST http://localhost:3000/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{"name":"hallo_welt","arguments":{}}}'
 ```
 
 Each request is stateless — no session management required.
@@ -473,6 +514,10 @@ node index.js
 | Settings — Chat    | ![Settings Chat (light)](.docs/screenshots/settings-chat-light.png)                      | ![Settings Chat (dark)](.docs/screenshots/settings-chat-dark.png)                       |
 | Settings — Vision  | ![Settings Chat (light)](.docs/screenshots/settings-vision-light.png)                    | ![Settings Vision (dark)](.docs/screenshots/settings-vision-dark.png)                       |
 | Settings — MCP     | ![Settings MCP (light)](.docs/screenshots/settings-mcp-light.png)                        | ![Settings MCP (dark)](.docs/screenshots/settings-mcp-dark.png)                         |
+|  — Instructions    | ![Settings MCP Instructions (light)](.docs/screenshots/settings-mcp-instructions-light.png) | ![Settings MCP Instructions (dark)](.docs/screenshots/settings-mcp-instructions-dark.png) |
+|  — Tools           | ![Settings MCP Tools (light)](.docs/screenshots/settings-mcp-tools-light.png)            | ![Settings MCP Tools (dark)](.docs/screenshots/settings-mcp-tools-dark.png)             |
+|  — Prompts         | ![Settings MCP Prompts (light)](.docs/screenshots/settings-mcp-prompts-light.png)        | ![Settings MCP Prompts (dark)](.docs/screenshots/settings-mcp-prompts-dark.png)         |
+| Settings — Search  | ![Settings Search (light)](.docs/screenshots/settings-search-light.png)                  | ![Settings Search (dark)](.docs/screenshots/settings-search-dark.png)                   |
 | Settings — UI      | ![Settings UI (light)](.docs/screenshots/settings-ui-light.png)                          | ![Settings UI (dark)](.docs/screenshots/settings-ui-dark.png)                           |
 | About              | ![About (light)](.docs/screenshots/about-light.png)                                      | ![About (dark)](.docs/screenshots/about-dark.png)                                       |
 

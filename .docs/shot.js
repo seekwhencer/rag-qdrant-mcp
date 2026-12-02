@@ -61,7 +61,50 @@ async function shot(page, file) {
   log(file);
 }
 
-const CATEGORIES = ['server', 'storage', 'database', 'qdrant', 'docling', 'embeddings', 'chat', 'vision', 'mcp', 'search', 'ui'];
+const CATEGORY_SLUG_FROM_URL = (url) => {
+  try {
+    const match = new URL(url).pathname.match(/^\/settings\/([^/]+)/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+};
+
+async function captureSettings(page, theme) {
+  await goto(page, BASE + '/settings/server');
+  await page.waitForSelector('.settings__tabs', { timeout: 15000 });
+  await page.waitForSelector('.settings__panel, .settings__loading', { timeout: 15000 });
+
+  const tabs = await page.$$('.settings__tab');
+  if (tabs.length === 0) throw new Error('No settings tabs found');
+
+  const seen = new Set();
+  for (const tab of tabs) {
+    await tab.click();
+    await page.waitForSelector('.settings__panel, .settings__tools, .settings__instructions-panel, .settings__loading', { timeout: 15000 });
+    await page.waitForTimeout(400);
+    const slug = CATEGORY_SLUG_FROM_URL(page.url());
+    if (!slug) throw new Error(`Could not resolve settings category from URL: ${page.url()}`);
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+
+    await shot(page, path.join(OUT, `settings-${slug}-${theme}.png`));
+
+    // A category with a sub-navigation gets one extra screenshot per subsection.
+    // Re-query the buttons before every click: React may re-render the list.
+    const subnavCount = (await page.$$('.settings__subnav-item')).length;
+    for (let i = 0; i < subnavCount; i++) {
+      const buttons = await page.$$('.settings__subnav-item');
+      if (!buttons[i]) continue;
+      await buttons[i].click();
+      await page.waitForSelector('.settings__panel, .settings__tools, .settings__instructions-panel, .settings__loading', { timeout: 15000 });
+      await page.waitForTimeout(400);
+      const subMatch = new URL(page.url()).pathname.match(/^\/settings\/[^/]+\/([^/]+)/);
+      if (!subMatch) continue;
+      await shot(page, path.join(OUT, `settings-${slug}-${subMatch[1]}-${theme}.png`));
+    }
+  }
+}
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -79,13 +122,8 @@ const CATEGORIES = ['server', 'storage', 'database', 'qdrant', 'docling', 'embed
     await page.waitForTimeout(900);
     await shot(page, path.join(OUT, `dashboard-${theme}.png`));
 
-    // 2) Settings: one screenshot per category tab
-    for (const cat of CATEGORIES) {
-      await goto(page, BASE + `/settings/${cat}`);
-      await page.waitForSelector('.settings__panel, .settings__loading', { timeout: 15000 });
-      await page.waitForTimeout(400);
-      await shot(page, path.join(OUT, `settings-${cat}-${theme}.png`));
-    }
+    // 2) Settings: one screenshot per category tab (auto-discovered from the live tab bar)
+    await captureSettings(page, theme);
 
     // 3) Files
     await goto(page, BASE + '/files');

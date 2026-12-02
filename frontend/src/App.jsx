@@ -46,7 +46,7 @@ export default function App() {
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/files" element={<FilesPage />} />
-        <Route path="/settings/:category?" element={<SettingsPage />} />
+        <Route path="/settings/:category/:sub?" element={<SettingsPage />} />
         <Route path="/logs" element={<LogsPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

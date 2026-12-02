@@ -358,6 +358,11 @@
       "allowedHosts": "Erlaubte Hosts",
       "allowedHostsHint": "Komma-getrennte Liste erlaubter MCP-Hosts.",
       "allowedHostsPlaceholder": "z. B. localhost, 192.168.1.10",
+      "instructions": "Instructions",
+      "instructionsHint": "Markdown-Text, der als Anweisung an den MCP-Client im initialize-Response gesendet wird.",
+      "instructionsPlaceholder": "z. B. # RAG Qdrant MCP",
+      "instructionsWarning": "Die Instructions sind lang — einige Clients schneiden sie ggf. ab.",
+      "instructionsChars": "{{count}} Zeichen",
       "tools": {
         "title": "Tools",
         "activeCount": "{{active}} von {{total}} aktiv",
@@ -372,6 +377,21 @@
         "requiresImages": "nur mit Images-Service",
         "defaultsLabel": "Standardbeschreibung",
         "empty": "Keine MCP-Tools verfügbar.",
+        "active": "Aktiv",
+        "inactive": "Inaktiv"
+      },
+      "prompts": {
+        "title": "Prompts",
+        "activeCount": "{{active}} von {{total}} aktiv",
+        "activateAll": "Alle aktivieren",
+        "deactivateAll": "Alle deaktivieren",
+        "resetToDefault": "Zurücksetzen",
+        "resetToDefaultHint": "Auf Standard zurücksetzen",
+        "customized": "angepasst",
+        "descriptionLabel": "Beschreibung",
+        "argumentsLabel": "Argumente",
+        "defaultsLabel": "Standardbeschreibung",
+        "empty": "Keine MCP-Prompts verfügbar.",
         "active": "Aktiv",
         "inactive": "Inaktiv"
       }
@@ -454,27 +474,27 @@
     "hero": {
       "name": "rag-qdrant-mcp",
       "role": "RAG + Qdrant + MCP",
-      "intro1": "Semantische Suche über Ihre Dokumente, angetrieben von lokalen LLMs und Qdrant. Als MCP-Server für KI-Assistenten verfügbar.",
-      "intro2": "Self-hosted, keine Cloud, keine API-Keys erforderlich. Konfigurieren Sie Ihre Qdrant-Collection, Ihr Embedding-Modell und Ihr Chat-Modell in den Einstellungen."
+      "intro1": "Semantische Suche über Ihre Dokumente — docling-Chunking, lokale Embeddings, Vektorsuche in Qdrant und Antworten vom lokalen LLM, mit Zitaten und Reranking.",
+      "intro2": "Self-hosted und persistant: MariaDB-Queue, restart-sichere Verarbeitung, keine Cloud und keine API-Keys im lokalen Betrieb. Konfigurieren Sie Ihre Qdrant-Collection, Ihr Embedding- und Chat-Modell in den Einstellungen."
     },
     "features": {
       "title": "Funktionen",
       "items": [
         {
           "title": "Semantische Suche",
-          "desc": "Vektorsuche über Ihre Dokumente mit Qdrant und lokalen Embedding-Modellen."
+          "desc": "Vektorsuche über Ihre Dokumente mit Qdrant, lokalen Embedding-Modellen, heuristischem Reranking und Quell-Zitaten."
         },
         {
           "title": "RAG-Chat",
-          "desc": "Stellen Sie Fragen und erhalten Sie Antworten, die auf Ihren Dokumenten basieren, angetrieben von lokalen LLMs."
+          "desc": "Stellen Sie Fragen und erhalten Sie Antworten, die auf Ihren Dokumenten basieren — angetrieben von lokalen LLMs."
         },
         {
           "title": "MCP-Server",
-          "desc": "Stellt Such- und Ask-Tools über das Model Context Protocol für KI-Assistenten bereit."
+          "desc": "Über Streamable HTTP (/mcp): ask-, search-, get_collections-, list_images- und get_image-Tools sowie Prompts für KI-Assistenten."
         },
         {
-          "title": "Self-Hosted",
-          "desc": "Läuft vollständig auf Ihrer Hardware. Keine Cloud, keine API-Keys, keine Daten verlassen Ihr Netzwerk."
+          "title": "Datei-Pipeline",
+          "desc": "Überwacht den Storage-Ordner: docling-Chunking → Embeddings → Qdrant-Indexierung, mit Bild-Extraktion und restart-sicherer MariaDB-Queue."
         }
       ]
     },
@@ -488,6 +508,8 @@
         "Qdrant",
         "Ollama",
         "llama.cpp",
+        "MariaDB",
+        "docling",
         "MCP",
         "Docker"
       ]
@@ -497,7 +519,11 @@
       "links": [
         {
           "label": "GitHub",
-          "url": "https://github.com"
+          "url": "https://github.com/seekwhencer/rag-qdrant-mcp"
+        },
+        {
+          "label": "Issues",
+          "url": "https://github.com/seekwhencer/rag-qdrant-mcp/issues"
         }
       ]
     }

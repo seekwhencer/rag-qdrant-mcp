@@ -358,6 +358,11 @@
       "allowedHosts": "Allowed hosts",
       "allowedHostsHint": "Comma-separated list of allowed MCP hosts.",
       "allowedHostsPlaceholder": "e.g. localhost, 192.168.1.10",
+      "instructions": "Instructions",
+      "instructionsHint": "Markdown text sent to the MCP client as guidance in the initialize response.",
+      "instructionsPlaceholder": "e.g. # RAG Qdrant MCP",
+      "instructionsWarning": "Long instructions may be truncated by some clients.",
+      "instructionsChars": "{{count}} characters",
       "tools": {
         "title": "Tools",
         "activeCount": "{{active}} of {{total}} active",
@@ -372,6 +377,21 @@
         "requiresImages": "only with images service",
         "defaultsLabel": "Default description",
         "empty": "No MCP tools available.",
+        "active": "Active",
+        "inactive": "Inactive"
+      },
+      "prompts": {
+        "title": "Prompts",
+        "activeCount": "{{active}} of {{total}} active",
+        "activateAll": "Activate all",
+        "deactivateAll": "Deactivate all",
+        "resetToDefault": "Reset",
+        "resetToDefaultHint": "Reset to default",
+        "customized": "customized",
+        "descriptionLabel": "Description",
+        "argumentsLabel": "Arguments",
+        "defaultsLabel": "Default description",
+        "empty": "No MCP prompts available.",
         "active": "Active",
         "inactive": "Inactive"
       }
@@ -454,27 +474,27 @@
     "hero": {
       "name": "rag-qdrant-mcp",
       "role": "RAG + Qdrant + MCP",
-      "intro1": "Semantic search over your documents, powered by local LLMs and Qdrant. Exposed as an MCP server for AI assistants.",
-      "intro2": "Self-hosted, no cloud, no API keys required. Configure your Qdrant collection, embedding model, and chat model in the settings."
+      "intro1": "Semantic search over your documents — docling chunking, local embeddings, vector search in Qdrant and LLM answers with citations and reranking.",
+      "intro2": "Self-hosted and persistent: MariaDB queue, restart-safe processing, no cloud and no API keys for local operation. Configure your Qdrant collection, embedding and chat models in the settings."
     },
     "features": {
       "title": "Features",
       "items": [
         {
           "title": "Semantic Search",
-          "desc": "Vector search over your documents using Qdrant and local embedding models."
+          "desc": "Vector search over your documents with Qdrant, local embedding models, heuristic reranking and source citations."
         },
         {
           "title": "RAG Chat",
-          "desc": "Ask questions and get answers grounded in your documents, powered by local LLMs."
+          "desc": "Ask questions and get answers grounded in your documents — powered by local LLMs."
         },
         {
           "title": "MCP Server",
-          "desc": "Expose search and ask tools via the Model Context Protocol for AI assistants."
+          "desc": "Exposed over Streamable HTTP (/mcp): ask, search, get_collections, list_images and get_image tools plus prompts for AI assistants."
         },
         {
-          "title": "Self-Hosted",
-          "desc": "Runs entirely on your hardware. No cloud, no API keys, no data leaves your network."
+          "title": "File Pipeline",
+          "desc": "Watches the storage folder: docling chunking → embeddings → Qdrant indexing, with image extraction and a restart-safe MariaDB queue."
         }
       ]
     },
@@ -488,6 +508,8 @@
         "Qdrant",
         "Ollama",
         "llama.cpp",
+        "MariaDB",
+        "docling",
         "MCP",
         "Docker"
       ]
@@ -497,7 +519,11 @@
       "links": [
         {
           "label": "GitHub",
-          "url": "https://github.com"
+          "url": "https://github.com/seekwhencer/rag-qdrant-mcp"
+        },
+        {
+          "label": "Issues",
+          "url": "https://github.com/seekwhencer/rag-qdrant-mcp/issues"
         }
       ]
     }

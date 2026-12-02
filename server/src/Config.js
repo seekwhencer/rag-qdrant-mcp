@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { McpToolCatalog } from './Services/MCP/McpToolCatalog.js';
+import { McpPromptCatalog } from './Services/MCP/McpPromptCatalog.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -70,6 +71,8 @@ const VISION_PARAMS = {
     statusPollIntervalSec: { env: 'VISION_STATUS_POLL_INTERVAL_SEC', type: 'integer', default: 30 },
 };
 
+const DEFAULT_INSTRUCTIONS = '# RAG Qdrant MCP\n\nThis server answers questions and searches documents indexed in Qdrant.\n\nGround every answer in what the tools return. If a tool returns nothing, say so instead of guessing. For unfamiliar tasks, start by reading the tool descriptions returned by `tools/list`.';
+
 /**
  * MCP-Parameter (Model Context Protocol).
  */
@@ -78,6 +81,8 @@ const MCP_PARAMS = {
     path: { env: 'MCP_PATH', type: 'string', default: '/mcp' },
     allowedHosts: { env: 'MCP_ALLOWED_HOSTS', type: 'array', default: [] },
     tools: { type: 'object', default: {} },
+    prompts: { type: 'object', default: {} },
+    instructions: { env: 'MCP_INSTRUCTIONS', type: 'string', default: DEFAULT_INSTRUCTIONS },
 };
 
 /**
@@ -220,6 +225,7 @@ class Config extends EventEmitter {
         this.search = this.resolveParams(SEARCH_PARAMS, loaded?.search, 'search');
 
         this.mcpCatalog = new McpToolCatalog();
+        this.mcpPromptCatalog = new McpPromptCatalog();
     }
 
     /**
@@ -342,12 +348,13 @@ class Config extends EventEmitter {
             configPath: this.configPath,
             // Read-only: katalog der MCP-Tools (UI-Anzeige). Niemals persistiert.
             mcpCatalog: this.mcpCatalog.getCatalog(),
+            mcpPromptCatalog: this.mcpPromptCatalog.getCatalog(),
             qdrant: { ...this.qdrant },
             embeddings: { ...this.embeddings },
             // Feldauswahl: `key` wird maskiert zurückgegeben, nie der Klartext.
             chat: { ...this.chat, key: this.chat.key ? '••••••' : '' },
             vision: { ...this.vision, key: this.vision.key ? '••••••' : '' },
-            mcp: { ...this.mcp, tools: { ...this.mcp.tools } },
+            mcp: { ...this.mcp, tools: { ...this.mcp.tools }, prompts: { ...this.mcp.prompts } },
             storage: { ...this.storage },
             // Passwort-Hygiene: `db.password` wird maskiert zurückgegeben, nie der Klartext.
             db: { ...this.db, password: '••••••' },
@@ -428,6 +435,40 @@ class Config extends EventEmitter {
             errors.push('mcp.path muss ein String mit führendem "/" sein');
         if (!Array.isArray(m.allowedHosts) || m.allowedHosts.some((h) => typeof h !== 'string'))
             errors.push('mcp.allowedHosts muss ein Array aus Strings sein');
+        if (m.instructions !== undefined && typeof m.instructions !== 'string')
+            errors.push('mcp.instructions muss ein String sein');
+
+        const mcpPrompts = m.prompts;
+        if (mcpPrompts === undefined || mcpPrompts === null) {
+            // Default {} ist ok.
+        } else if (typeof mcpPrompts !== 'object' || Array.isArray(mcpPrompts)) {
+            errors.push('mcp.prompts muss ein Objekt sein');
+        } else {
+            for (const [key, value] of Object.entries(mcpPrompts)) {
+                if (!this.mcpPromptCatalog.has(key)) {
+                    errors.push(`mcp.prompts.${key} ist kein bekanntes Prompt`);
+                    continue;
+                }
+                if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+                    errors.push(`mcp.prompts.${key} muss ein Objekt sein`);
+                    continue;
+                }
+                for (const field of Object.keys(value)) {
+                    if (field !== 'enabled' && field !== 'description') {
+                        errors.push(`mcp.prompts.${key}.${field} ist ein unbekanntes Feld`);
+                    }
+                }
+                if (value.enabled !== undefined && typeof value.enabled !== 'boolean') {
+                    errors.push(`mcp.prompts.${key}.enabled muss ein Boolean sein`);
+                }
+                if (value.description !== undefined && value.description !== null && typeof value.description !== 'string') {
+                    errors.push(`mcp.prompts.${key}.description muss ein String sein`);
+                }
+                if (typeof value.description === 'string' && value.description.length > 500) {
+                    errors.push(`mcp.prompts.${key}.description darf maximal 500 Zeichen lang sein`);
+                }
+            }
+        }
 
         const mcpTools = m.tools;
         if (mcpTools === undefined || mcpTools === null) {
@@ -575,6 +616,7 @@ class Config extends EventEmitter {
         const p = { ...patch };
         // configPath ist read-only (nur per CONFIG_PATH-Env änderbar) → immer verwerfen.
         delete p.mcpCatalog;
+        delete p.mcpPromptCatalog;
         delete p.configPath;
         for (const k of Object.keys(this.envLocked.root)) delete p[k];
         p.qdrant = this.stripEnvLocked(patch.qdrant, 'qdrant');
@@ -687,4 +729,4 @@ class Config extends EventEmitter {
     }
 }
 
-export { Config, QDRANT_PARAMS, EMBEDDINGS_PARAMS, CHAT_PARAMS, VISION_PARAMS, MCP_PARAMS, STORAGE_PARAMS, DB_PARAMS, DOCLING_PARAMS, SEARCH_PARAMS };
+export { Config, QDRANT_PARAMS, EMBEDDINGS_PARAMS, CHAT_PARAMS, VISION_PARAMS, MCP_PARAMS, DEFAULT_INSTRUCTIONS, STORAGE_PARAMS, DB_PARAMS, DOCLING_PARAMS, SEARCH_PARAMS };

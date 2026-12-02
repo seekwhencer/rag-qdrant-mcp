@@ -58,6 +58,44 @@
   border-color: var(--color-primary);
 }
 
+/* Sub-navigation: reusable row under the main navigation tabs */
+.settings__subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-6) 0;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-surface-alt);
+  justify-content: center;
+}
+
+.settings__subnav-item {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition), border-color var(--transition);
+}
+
+.settings__subnav-item:hover {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.settings__subnav-item--active {
+  background-color: var(--color-surface);
+  color: var(--color-primary);
+  border-color: var(--color-border);
+  box-shadow: inset 0 -2px 0 0 var(--color-primary);
+}
+
 .settings__body {
   padding: var(--space-5) var(--space-6);
   flex: 1;
@@ -93,7 +131,7 @@
 }
 
 .settings__hint {
-  margin: 0;
+  margin: var(--space-3) 0;
   font-size: var(--fs-xs);
   color: var(--color-text-secondary);
   flex-basis: 100%;
@@ -232,7 +270,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  margin-top: var(--space-5);
 }
 
 .settings__tools-header {
@@ -465,6 +502,135 @@
   font-size: var(--fs-xs);
   font-style: italic;
   color: var(--color-muted);
+}
+
+/* ===== MCP instructions panel ===== */
+.settings__instructions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings__instructions-panel .settings__panel-header h3 {
+  font-size: var(--fs-lg);
+}
+
+.settings__instructions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-sizing: border-box;
+}
+
+.settings__instructions-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  position: absolute;
+  right: 0;
+}
+
+.settings__instructions-header h3,
+.settings__instructions-header span {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.settings__instructions .w-md-editor-area {
+  background-color: var(--color-bg);
+}
+
+.settings__instructions .w-md-editor {
+  background-color: var(--color-surface);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--color-border);
+  font-family: var(--font-mono);
+  --md-editor-font-family: var(--font-mono);
+  overflow: hidden;
+}
+
+.settings__instructions .w-md-editor-toolbar {
+  background-color: var(--color-surface);
+  border-bottom-color: var(--color-border);
+}
+
+.settings__instructions .w-md-editor-toolbar li>button {
+  color: var(--color-text-secondary);
+}
+
+.settings__instructions .w-md-editor-toolbar li>button:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-alt);
+}
+
+.settings__instructions .w-md-editor-content {
+  background-color: var(--color-surface);
+}
+
+.settings__instructions .w-md-editor-preview {
+  background-color: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  box-shadow: none;
+}
+
+.settings__instructions .w-md-editor.wmde-markdown-var,
+.settings__instructions .w-md-editor .wmde-markdown-var {
+  font-family: var(--font-mono);
+  --color-canvas-default: var(--color-surface);
+  --color-canvas-subtle: var(--color-surface-alt);
+  --color-fg-default: var(--color-text);
+  --color-fg-muted: var(--color-text-secondary);
+  --color-fg-subtle: var(--color-muted);
+  --color-border-default: var(--color-border);
+  --color-border-muted: var(--color-border);
+  --color-neutral-muted: color-mix(in srgb, var(--color-border) 55%, transparent);
+  --color-accent-fg: var(--color-primary);
+  --color-accent-emphasis: var(--color-primary-active);
+  --color-attention-subtle: color-mix(in srgb, var(--color-validation) 16%, transparent);
+  --color-attention-fg: var(--color-validation);
+  --color-danger-fg: var(--color-error);
+  --color-success-fg: var(--color-success);
+}
+
+.settings__instructions .w-md-editor .wmde-markdown {
+  font-family: var(--font-sans);
+}
+
+.settings__instructions .w-md-editor .wmde-markdown code {
+  font-family: var(--font-mono);
+}
+
+.settings__instructions .w-md-editor .w-md-editor-text-input {
+  color: var(--color-text-secondary);
+  caret-color: var(--color-primary);
+  border-radius: 0;
+  border: none;
+}
+
+.settings__instructions .w-md-editor .w-md-editor-text-pre {
+  color: var(--color-text);
+}
+
+.settings__instructions .w-md-preview .wmde-markdown,
+.settings__instructions .wmde-markdown {
+  background-color: transparent;
+  color: var(--color-text);
+}
+.settings__instructions .w-md-preview {
+  font-family: var(--font-sans);
+}
+
+.settings__hint--warning {
+  color: var(--color-validation);
+  font-weight: 600;
+}
+
+@media (max-width: 520px) {
+  .settings__instructions {
+    padding: var(--space-3);
+  }
 }
 
 @media (max-width: 520px) {

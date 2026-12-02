@@ -4,15 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const registered = vi.hoisted(() => ({}));
+const registeredPrompts = vi.hoisted(() => ({}));
 
 vi.mock('@modelcontextprotocol/server', () => ({
     McpServer: vi.fn().mockImplementation(() => ({
         registerTool: vi.fn((name, config, handler) => {
             registered[name] = { config, handler };
+        }),
+        registerPrompt: vi.fn((name, config, handler) => {
+            registeredPrompts[name] = { config, handler };
         })
     }))
 }));
 
+import { McpServer } from '@modelcontextprotocol/server';
 import { McpService } from '../src/Services/McpService.js';
 
 const makeService = () => new McpService({
@@ -31,9 +36,16 @@ const makeServiceWithImages = (images) => new McpService({
     logger: { log: () => {}, error: () => {} }
 });
 
+const makeServiceWithInstructions = (instructions) => new McpService({
+    search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+    logger: { log: () => {}, error: () => {} },
+    config: { mcp: { instructions } }
+});
+
 describe('McpService', () => {
     beforeEach(() => {
         Object.keys(registered).forEach((k) => delete registered[k]);
+        Object.keys(registeredPrompts).forEach((k) => delete registeredPrompts[k]);
     });
 
     it('registers all tools with English catalog default descriptions when no config is set', () => {
@@ -252,6 +264,44 @@ describe('McpService', () => {
         expect(res.content[0].text).toContain('nicht gefunden');
     });
 
+    it('registers hallo_welt with the catalog default description and no argsSchema', () => {
+        const svc = makeService();
+        svc.createServer();
+        expect(registeredPrompts.hallo_welt).toBeDefined();
+        expect(registeredPrompts.hallo_welt.config.description).toBe('Test prompt that returns a fixed "Hallo Welt!" message.');
+        expect('argsSchema' in registeredPrompts.hallo_welt.config).toBe(false);
+    });
+
+    it('does not register a prompt disabled via mcp.prompts.<prompt>.enabled=false', () => {
+        const svc = new McpService({
+            search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+            logger: { log: () => {}, error: () => {} },
+            config: { mcp: { prompts: { hallo_welt: { enabled: false } } } }
+        });
+        svc.createServer();
+        expect(registeredPrompts.hallo_welt).toBeUndefined();
+    });
+
+    it('uses the configured description override for a prompt', () => {
+        const svc = new McpService({
+            search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+            logger: { log: () => {}, error: () => {} },
+            config: { mcp: { prompts: { hallo_welt: { description: 'Custom greeting' } } } }
+        });
+        svc.createServer();
+        expect(registeredPrompts.hallo_welt.config.description).toBe('Custom greeting');
+    });
+
+    it('hallo_welt handler returns a user message with "Hallo Welt!"', async () => {
+        const svc = makeService();
+        svc.createServer();
+        const res = await registeredPrompts.hallo_welt.handler({});
+        expect(res.messages).toHaveLength(1);
+        expect(res.messages[0].role).toBe('user');
+        expect(res.messages[0].content.type).toBe('text');
+        expect(res.messages[0].content.text).toBe('Hallo Welt!');
+    });
+
     it('get_image returns isError (no throw) when the file is missing', async () => {
         const images = makeImages([], {
             absPath: join(tmpdir(), 'does-not-exist-xyz.png'), name: 'image_1.png', mimeType: 'image/png', size: 13, width: 10, height: 5, page: 2, caption: null
@@ -263,5 +313,54 @@ describe('McpService', () => {
 
         expect(res.isError).toBe(true);
         expect(res.content[0].text).toContain('nicht gelesen');
+    });
+});
+
+describe('McpService instructions', () => {
+    beforeEach(() => {
+        Object.keys(registered).forEach((k) => delete registered[k]);
+        Object.keys(registeredPrompts).forEach((k) => delete registeredPrompts[k]);
+        McpServer.mockClear();
+    });
+
+    it('invokes new McpServer with { name, version } as first arg and { instructions } as second arg', () => {
+        const svc = makeServiceWithInstructions('Test');
+        svc.createServer();
+        expect(McpServer.mock.calls[0][0]).toEqual({ name: 'rag-qdrant-mcp', version: '1.0.0' });
+        expect(McpServer.mock.calls[0][1]).toEqual({ instructions: 'Test' });
+    });
+
+    it('trims the instructions before passing them through', () => {
+        const svc = makeServiceWithInstructions('  Test  ');
+        svc.createServer();
+        expect(McpServer.mock.calls[0][1].instructions).toBe('Test');
+    });
+
+    it('omits instructions when no config is set', () => {
+        const svc = makeService();
+        svc.createServer();
+        expect(McpServer.mock.calls[0][0]).toEqual({ name: 'rag-qdrant-mcp', version: '1.0.0' });
+        expect('instructions' in McpServer.mock.calls[0][0]).toBe(false);
+        expect(McpServer.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('omits instructions when the configured value is empty', () => {
+        const svc = makeServiceWithInstructions('');
+        svc.createServer();
+        expect('instructions' in McpServer.mock.calls[0][0]).toBe(false);
+        expect(McpServer.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('omits instructions when the configured value is whitespace-only', () => {
+        const svc = makeServiceWithInstructions('   ');
+        svc.createServer();
+        expect('instructions' in McpServer.mock.calls[0][0]).toBe(false);
+        expect(McpServer.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('passes the exact instructions value through (no normalization beyond trim)', () => {
+        const svc = makeServiceWithInstructions('# X');
+        svc.createServer();
+        expect(McpServer.mock.calls[0][1].instructions).toBe('# X');
     });
 });
