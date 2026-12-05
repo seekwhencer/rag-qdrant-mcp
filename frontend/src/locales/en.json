@@ -139,7 +139,8 @@
       "expand": "Expand",
       "collapse": "Collapse",
       "logEmpty": "No log lines.",
-      "newLines": "{{count}} new lines"
+      "newLines": "{{count}} new lines",
+      "clear": "Clear queue"
     },
     "files": {
       "title": "Files",
@@ -150,7 +151,8 @@
       "finishedAt": "Finished",
       "status": "Status",
       "lastEvent": "Last event",
-      "requeue": "Reprocess (delete Qdrant data + process again)"
+      "requeue": "Reprocess (delete Qdrant data + process again)",
+      "deleteTombstones": "Remove tombstones ({{count}})"
     },
     "sort": {
       "asc": "Ascending",
@@ -378,7 +380,13 @@
         "defaultsLabel": "Default description",
         "empty": "No MCP tools available.",
         "active": "Active",
-        "inactive": "Inactive"
+        "inactive": "Inactive",
+        "previewTitle": "Preview: what goes to the MCP client",
+        "previewHint": "Live preview of the tools/list payload. Changes only apply after saving.",
+        "previewEmpty": "No tools active",
+        "previewToolCount": "{{count}} tools",
+        "previewCopy": "Copy",
+        "previewCopied": "Copied"
       },
       "prompts": {
         "title": "Prompts",

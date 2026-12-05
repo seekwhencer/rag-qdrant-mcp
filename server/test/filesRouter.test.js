@@ -262,6 +262,61 @@ describe('FilesRouter Detail-Endpunkt', () => {
     });
 });
 
+describe('FilesRouter Queue-Clear + Tombstones', () => {
+    let server;
+    let base;
+    let fileService;
+
+    const startServer = (service) => new Promise((resolve) => {
+        const app = express();
+        app.use(new FilesRouter(service).router);
+        const srv = app.listen(0, () => {
+            server = srv;
+            const { port } = server.address();
+            base = `http://127.0.0.1:${port}`;
+            resolve();
+        });
+    });
+
+    beforeEach(async () => {
+        fileService = {
+            clearQueue: vi.fn().mockResolvedValue(3),
+            deleteTombstones: vi.fn().mockResolvedValue(2),
+            getSnapshot: vi.fn().mockResolvedValue({ ts: 'now', files: [], queue: [] })
+        };
+        await startServer(fileService);
+    });
+
+    afterEach(async () => {
+        await new Promise((resolve) => server.close(resolve));
+    });
+
+    it('POST /api/files/queue/clear liefert 200 + { count, snapshot }', async () => {
+        const res = await fetch(`${base}/api/files/queue/clear`, { method: 'POST' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.count).toBe(3);
+        expect(body.snapshot).toBeTruthy();
+        expect(fileService.clearQueue).toHaveBeenCalledTimes(1);
+    });
+
+    it('DELETE /api/files/tombstones liefert 200 + { count, snapshot }', async () => {
+        const res = await fetch(`${base}/api/files/tombstones`, { method: 'DELETE' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.count).toBe(2);
+        expect(body.snapshot).toBeTruthy();
+        expect(fileService.deleteTombstones).toHaveBeenCalledTimes(1);
+    });
+
+    it('DELETE /api/files/queue/:jobId bleibt erreichbar (kein Route-Shading)', async () => {
+        fileService.removeJob = vi.fn().mockResolvedValue(null);
+        const res = await fetch(`${base}/api/files/queue/job-1`, { method: 'DELETE' });
+        expect(res.status).toBe(404);
+        expect(fileService.removeJob).toHaveBeenCalledWith('job-1');
+    });
+});
+
 describe('FilesRouter List-Endpunkt', () => {
     let server;
     let base;

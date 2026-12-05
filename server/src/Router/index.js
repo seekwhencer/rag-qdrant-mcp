@@ -76,7 +76,7 @@ class Router {
         this.router.use('/', mcpRouter.router);
 
         //
-        const settingsRouter = new SettingsRouter(this.config, this.logger);
+        const settingsRouter = new SettingsRouter(this.config, this.logger, this.mcpService);
         this.router.use('/', settingsRouter.router);
 
         //

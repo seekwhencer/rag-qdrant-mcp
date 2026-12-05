@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, RefreshCw, Trash2 } from 'lucide-react';
 import { formatBytes, formatDuration, formatFinished, formatDateTime } from '../../utils/format.js';
-import { listFiles, requeueFile, getFileDetail } from '../../api/files.js';
+import { listFiles, requeueFile, getFileDetail, deleteTombstones } from '../../api/files.js';
 import { onFileUpdate } from '../../services/fileUpdates.js';
 import { useAppSettings } from '../../services/appSettings.js';
 import FilesFilter from './FilesFilter.jsx';
@@ -175,7 +175,7 @@ const FileRow = memo(function FileRow({
  * Aktionen: Requeue (Datei erneut in die Queue → Qdrant-Daten werden gelöscht + neu verarbeitet).
  * Aufklappbar: jede Zeile lädt On-Demand die Detail-Daten (`GET /api/files/detail`).
  */
-export default function FilesTable() {
+export default function FilesTable({ tombstoneCount = 0 }) {
   const { t } = useTranslation();
   const app = useAppSettings();
 
@@ -189,6 +189,7 @@ export default function FilesTable() {
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [busyPath, setBusyPath] = useState(null);
+  const [busyTombstones, setBusyTombstones] = useState(false);
   const [expandedPaths, setExpandedPaths] = useState(() => new Set());
   const [details, setDetails] = useState({});
   const [loadingPaths, setLoadingPaths] = useState(() => new Set());
@@ -364,6 +365,22 @@ export default function FilesTable() {
   }, []);
 
   /**
+   * Tombstones entfernen (files-Zeilen mit Status 'deleted'). Die Zeilen
+   * verschwinden über die WS-Events (`file:removed`) aus der Liste; der
+   * Zähler (Stats-Snapshot) aktualisiert den Button.
+   */
+  const handleDeleteTombstones = useCallback(async () => {
+    setBusyTombstones(true);
+    try {
+      await deleteTombstones();
+    } catch {
+      // Update kommt über den Stream; Button bleibt bedienbar.
+    } finally {
+      setBusyTombstones(false);
+    }
+  }, []);
+
+  /**
    * Zeile auf-/zuklappen. Beim Aufklappen werden die Detail-Daten On-Demand
    * geladen — aber nur, wenn der Cache fehlt oder STALE ist (Datei wurde
    * zwischenzeitlich geändert, z. B. neu verarbeitet → `updatedAt` weicht ab).
@@ -495,6 +512,21 @@ export default function FilesTable() {
           </div>
         )}
       </div>
+
+      {/* Ende der Liste: Tombstones (Gelöschte-Einträge) entfernen. */}
+      {tombstoneCount > 0 && (
+        <div className="files__tombstones">
+          <button
+            type="button"
+            className="btn btn--secondary btn--xs"
+            disabled={busyTombstones}
+            onClick={handleDeleteTombstones}
+          >
+            <Trash2 size={14} />
+            <span>{t('files.files.deleteTombstones', { count: tombstoneCount })}</span>
+          </button>
+        </div>
+      )}
     </div>
     </>
   );

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import SaveFooter from './SaveFooter.jsx';
 import McpToolCard from './McpToolCard.jsx';
+import McpToolsPreview from './McpToolsPreview.jsx';
 import useMcpTools from '../../hooks/useMcpTools.js';
 
 export default function McpToolsSection({ settings, loading, error, saving, saved, save }) {
@@ -49,6 +50,8 @@ export default function McpToolsSection({ settings, loading, error, saving, save
                 </button>
               </div>
             </div>
+
+            {!loading && totalCount > 0 && <McpToolsPreview draft={draft} />}
 
             {totalCount === 0 ? (
               <p className="settings__tools-empty">{t('settings.mcp.tools.empty')}</p>

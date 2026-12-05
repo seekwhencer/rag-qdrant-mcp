@@ -328,6 +328,67 @@ class FileStore {
     }
 
     /**
+     * Anzahl der Tombstones (status 'deleted'), gefiltert über die Whitelist.
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<number>}
+     */
+    async countTombstones(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        const tombstone = "status = 'deleted'";
+        try {
+            const [rows] = await this.db.pool.query(
+                `SELECT COUNT(*) AS n FROM files ${where ? `${where} AND ${tombstone}` : `WHERE ${tombstone}`}`,
+                params
+            );
+            return rows[0].n;
+        } catch (err) {
+            this.logger.error(this.label, 'countTombstones failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Pfade aller Tombstones (status 'deleted'), gefiltert über die Whitelist.
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<string[]>}
+     */
+    async listTombstonePaths(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        const tombstone = "status = 'deleted'";
+        try {
+            const [rows] = await this.db.pool.query(
+                `SELECT path FROM files ${where ? `${where} AND ${tombstone}` : `WHERE ${tombstone}`}`,
+                params
+            );
+            return rows.map((r) => r.path);
+        } catch (err) {
+            this.logger.error(this.label, 'listTombstonePaths failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
+     * Löscht alle Tombstones (status 'deleted'), gefiltert über die Whitelist.
+     * `file_images`-Zeilen verschwinden kaskadierend mit der `files`-Zeile.
+     * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
+     * @returns {Promise<number>} Anzahl der gelöschten Zeilen
+     */
+    async deleteTombstones(whitelist) {
+        const { where, params } = buildFileFilterSql(whitelist);
+        const tombstone = "status = 'deleted'";
+        try {
+            const [result] = await this.db.pool.query(
+                `DELETE FROM files ${where ? `${where} AND ${tombstone}` : `WHERE ${tombstone}`}`,
+                params
+            );
+            return result.affectedRows;
+        } catch (err) {
+            this.logger.error(this.label, 'deleteTombstones failed', { error: err.message });
+            throw err;
+        }
+    }
+
+    /**
      * Volle, gefilterte Liste (unsortiert) — für den WS-Diff.
      * @param {string[] | undefined | null} [whitelist] - Glob-Patterns (leer → alle)
      * @returns {Promise<object[]>}

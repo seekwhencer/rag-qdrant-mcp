@@ -361,6 +361,7 @@ class FileService {
         let filesCount = 0;
         let chunksCount = 0;
         let imagesCount = 0;
+        let tombstonesCount = 0;
         if (this._storeConnected) {
             try {
                 filesCount = await this.store.countFiltered(st.whitelist);
@@ -376,6 +377,11 @@ class FileService {
                 imagesCount = await this.store.countImages(st.whitelist);
             } catch (err) {
                 this.logger.error(this.label, `countImages failed: ${err.message}`);
+            }
+            try {
+                tombstonesCount = await this.store.countTombstones(st.whitelist);
+            } catch (err) {
+                this.logger.error(this.label, `countTombstones failed: ${err.message}`);
             }
         }
         // Queue aus der DB-Tabelle `file_queue` laden (nicht aus der In-Memory-Queue).
@@ -406,7 +412,8 @@ class FileService {
                 cancelled: stats.cancelled,
                 files: filesCount,
                 chunks: chunksCount,
-                images: imagesCount
+                images: imagesCount,
+                tombstones: tombstonesCount
             },
             queue
             // KEIN files[] (Liste per Request; WS nur Single-File-Events)
@@ -656,6 +663,43 @@ class FileService {
         const job = this.queue.remove(id);
         await this.refresh();
         return job;
+    }
+
+    /**
+     * Leert die Processing-Queue: verwirft alle Jobs außer den laufenden
+     * (processing), synchronisiert die Queue in der DB, danach refresh().
+     * @returns {Promise<number>} Anzahl der verworfenen Jobs
+     */
+    async clearQueue() {
+        const count = this.queue.clear();
+        await this._syncQueueToDb().catch((err) => {
+            this.logger.error(this.label, `queue sync failed: ${err.message}`);
+        });
+        await this.refresh();
+        return count;
+    }
+
+    /**
+     * Entfernt die Tombstones: `files`-Zeilen mit status 'deleted' (Whitelist-
+     * gefiltert). Vor dem Löschen werden die zugehörigen Bild-Daten (DB-Zeilen +
+     * Disk-Ordner) best-effort mit entfernt. Danach refresh() — der WS emittiert
+     * pro Pfad ein `file:removed`-Event.
+     * @returns {Promise<number>} Anzahl der gelöschten Zeilen
+     */
+    async deleteTombstones() {
+        const whitelist = this.config.storage.whitelist;
+        const paths = await this.store.listTombstonePaths(whitelist);
+        for (const path of paths) {
+            if (!this.images) continue;
+            try {
+                await this.images.deleteByFile(path);
+            } catch (err) {
+                this.logger.error(this.label, `tombstone: Bild-Cleanup fehlgeschlagen für ${path}`, { error: err.message });
+            }
+        }
+        const count = await this.store.deleteTombstones(whitelist);
+        await this.refresh();
+        return count;
     }
 
     /**

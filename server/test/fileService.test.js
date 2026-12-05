@@ -55,7 +55,10 @@ function makeMockStore(files = []) {
         countFiltered: () => Promise.resolve(files.length),
         listFiltered: () => Promise.resolve(files),
         upsert: () => Promise.resolve({}),
-        ensureIds: (paths) => Promise.resolve(Object.fromEntries(paths.map((p, i) => [p, i + 1])))
+        ensureIds: (paths) => Promise.resolve(Object.fromEntries(paths.map((p, i) => [p, i + 1]))),
+        countTombstones: () => Promise.resolve(0),
+        listTombstonePaths: () => Promise.resolve([]),
+        deleteTombstones: () => Promise.resolve(0)
     };
 }
 
@@ -146,7 +149,8 @@ describe('FileService', () => {
             cancelled: 0,
             files: 1,
             chunks: 0,
-            images: 0
+            images: 0,
+            tombstones: 0
         });
         expect(Array.isArray(snap.queue)).toBe(true);
         // Slim-Snapshot: keine File-Liste mehr (Liste kommt per GET /api/files/list)
@@ -279,6 +283,47 @@ describe('FileService', () => {
         await service.removeJob('job123');
 
         expect(calls).toEqual(['pause', 'resume', 'abort', ['remove', 'job123']]);
+    });
+
+    it('clearQueue: leert die Queue (pending-Jobs werden verworfen)', async () => {
+        const config = makeConfig();
+        const store = makeMockStore();
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        queue.pause();
+        queue.enqueue('a.txt', 'create');
+        queue.enqueue('b.txt', 'create');
+
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher });
+
+        const count = await service.clearQueue();
+        expect(count).toBe(2);
+        expect(queue.list()).toHaveLength(0);
+    });
+
+    it('deleteTombstones: räumt Bilder auf + löscht die files-Zeilen', async () => {
+        const config = makeConfig();
+        const deletedImages = [];
+        const store = {
+            ...makeMockStore(),
+            listTombstonePaths: () => Promise.resolve(['a.txt', 'b.txt']),
+            deleteTombstones: () => Promise.resolve(2)
+        };
+        const images = {
+            deleteByFile: (p) => {
+                deletedImages.push(p);
+                return Promise.resolve();
+            }
+        };
+        const processor = makeMockProcessor();
+        const queue = new FileQueue({ config, processor });
+        const watcher = makeMockWatcher();
+        const service = new FileService({ config, database: makeMockDatabase(), store, processor, queue, watcher, images });
+
+        const count = await service.deleteTombstones();
+        expect(count).toBe(2);
+        expect(deletedImages).toEqual(['a.txt', 'b.txt']);
     });
 
     it('requeueFile: enqueue mit force=true + refresh', async () => {

@@ -139,7 +139,8 @@
       "collapse": "Comprimi",
       "logEmpty": "Nessuna riga di log.",
       "newLines": "{{count}} nuove righe",
-      "retryErrored": "Riprova errori"
+      "retryErrored": "Riprova errori",
+      "clear": "Svuota coda"
     },
     "files": {
       "title": "File",
@@ -150,7 +151,8 @@
       "status": "Stato",
       "lastEvent": "Ultimo evento",
       "duration": "Durata",
-      "requeue": "Rielabora (elimina i dati Qdrant + rielabora)"
+      "requeue": "Rielabora (elimina i dati Qdrant + rielabora)",
+      "deleteTombstones": "Rimuovi tombstone ({{count}})"
     },
     "sort": {
       "asc": "Crescente",
@@ -378,7 +380,13 @@
         "defaultsLabel": "Descrizione predefinita",
         "empty": "Nessuno strumento MCP disponibile.",
         "active": "Attivo",
-        "inactive": "Inattivo"
+        "inactive": "Inattivo",
+        "previewTitle": "Anteprima: cosa va al client MCP",
+        "previewHint": "Anteprima live del payload tools/list. Le modifiche valgono solo dopo il salvataggio.",
+        "previewEmpty": "Nessun tool attivo",
+        "previewToolCount": "{{count}} tool",
+        "previewCopy": "Copia",
+        "previewCopied": "Copiato"
       },
       "prompts": {
         "title": "Prompt",

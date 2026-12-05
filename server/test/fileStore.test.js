@@ -656,6 +656,57 @@ describe('FileStore.listPage', () => {
     });
 });
 
+describe('FileStore.tombstones', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('countTombstones: zählt nur status=deleted (ohne Whitelist)', async () => {
+        const store = makeStore();
+        fakePool.query.mockResolvedValueOnce([[{ n: 3 }]]);
+
+        const n = await store.countTombstones();
+
+        expect(n).toBe(3);
+        const [sql, params] = fakePool.query.mock.calls[0];
+        expect(sql).toBe("SELECT COUNT(*) AS n FROM files WHERE status = 'deleted'");
+        expect(params).toEqual([]);
+    });
+
+    it('countTombstones: Whitelist wird mit AND verknüpft', async () => {
+        const store = makeStore();
+        fakePool.query.mockResolvedValueOnce([[{ n: 1 }]]);
+
+        await store.countTombstones(['*.pdf']);
+
+        const [sql, params] = fakePool.query.mock.calls[0];
+        expect(sql).toContain("WHERE (path COLLATE utf8mb4_bin REGEXP ?) AND status = 'deleted'");
+        expect(params).toEqual([globToRegex('*.pdf').source]);
+    });
+
+    it('listTombstonePaths: liefert die Pfade der deleted-Zeilen', async () => {
+        const store = makeStore();
+        fakePool.query.mockResolvedValueOnce([[{ path: 'a.pdf' }, { path: 'b.pdf' }]]);
+
+        const paths = await store.listTombstonePaths();
+
+        expect(paths).toEqual(['a.pdf', 'b.pdf']);
+        const [sql] = fakePool.query.mock.calls[0];
+        expect(sql).toBe("SELECT path FROM files WHERE status = 'deleted'");
+    });
+
+    it('deleteTombstones: löscht nur status=deleted und liefert affectedRows', async () => {
+        const store = makeStore();
+        fakePool.query.mockResolvedValueOnce([{ affectedRows: 2 }]);
+
+        const count = await store.deleteTombstones();
+
+        expect(count).toBe(2);
+        const [sql] = fakePool.query.mock.calls[0];
+        expect(sql).toBe("DELETE FROM files WHERE status = 'deleted'");
+    });
+});
+
 describe('buildListFilterSql', () => {
     it('leer/undefined → keine Klauseln', () => {
         expect(buildListFilterSql(undefined)).toEqual({ where: '', params: [] });

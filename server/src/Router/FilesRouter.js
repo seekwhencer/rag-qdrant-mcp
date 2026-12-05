@@ -2,7 +2,7 @@ import express from 'express';
 import { createReadStream } from 'node:fs';
 
 /**
- * Files router: /api/files (Snapshot) + /api/files/list (paginiert + sortiert) + Queue-Steuerung (pause/resume/abort/remove).
+ * Files router: /api/files (Snapshot) + /api/files/list (paginiert + sortiert) + Queue-Steuerung (pause/resume/abort/remove/clear) + Tombstones löschen.
  */
 class FilesRouter {
     /**
@@ -145,6 +145,12 @@ class FilesRouter {
             res.status(200).json({ count, snapshot: await this.fileService.getSnapshot() });
         });
 
+        // Queue leeren: alle Jobs außer den laufenden verwerfen.
+        this.router.post('/api/files/queue/clear', async (req, res) => {
+            const count = await this.fileService.clearQueue();
+            res.status(200).json({ count, snapshot: await this.fileService.getSnapshot() });
+        });
+
         // Requeue: Datei erneut in die Queue (force → neu verarbeiten, Qdrant-Daten vorher löschen).
         this.router.post('/api/files/requeue', async (req, res) => {
             const path = String(req.body?.path || '');
@@ -172,6 +178,12 @@ class FilesRouter {
                 return;
             }
             res.status(200).json({ job, snapshot: await this.fileService.getSnapshot() });
+        });
+
+        // Tombstones entfernen: files-Zeilen mit status 'deleted' löschen.
+        this.router.delete('/api/files/tombstones', async (req, res) => {
+            const count = await this.fileService.deleteTombstones();
+            res.status(200).json({ count, snapshot: await this.fileService.getSnapshot() });
         });
     }
 }

@@ -1,0 +1,35 @@
+services:
+  docling:
+    image: quay.io/docling-project/docling-serve:latest
+    container_name: rag-qdrant-mcp-docling
+    restart: unless-stopped
+
+    networks:
+      - rag-qdrant-mcp
+      - proxy_default
+
+    volumes:
+      - ./data/docling/cache:/root/.cache
+
+    environment:
+      - DOCLING_SERVE_ENABLE_UI=true
+      # Sync-Wait für /v1/chunk/hybrid/file: CPU-Conversion kann viele Minuten dauern
+      # (bekanntes Beispiel: 646 s) → Default 120 s und 600 s führen zu 504 Gateway Timeout.
+      # 3600 s = 1 Stunde.
+      - DOCLING_SERVE_MAX_SYNC_WAIT=3600
+      - VIRTUAL_HOST=docling.rag.ai.home
+      - VIRTUAL_PORT=5001
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+networks:
+  rag-qdrant-mcp:
+    external: false
+    name: rag-qdrant-mcp
+  proxy_default:
+    external: true

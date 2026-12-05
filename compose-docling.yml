@@ -10,9 +10,10 @@ services:
 
     environment:
       DOCLING_SERVE_ENABLE_UI: "true"
-      # Sync-Wait für /v1/chunk/hybrid/file: Default 120 s ist zu knapp
-      # (CPU-Conversion dauert bis ~163 s) → sonst 504 Gateway Timeout.
-      DOCLING_SERVE_MAX_SYNC_WAIT: "600"
+      # Sync-Wait für /v1/chunk/hybrid/file: CPU-Conversion kann viele Minuten dauern
+      # (bekanntes Beispiel: 646 s) → Default 120 s und 600 s führen zu 504 Gateway Timeout.
+      # 3600 s = 1 Stunde.
+      DOCLING_SERVE_MAX_SYNC_WAIT: "3600"
 
     volumes:
       - ./data/docling/cache:/root/.cache

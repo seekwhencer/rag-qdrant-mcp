@@ -7,7 +7,9 @@
  *   POST   /api/files/queue/pause  → Snapshot
  *   POST   /api/files/queue/resume → Snapshot
  *   POST   /api/files/queue/abort  → Snapshot
+ *   POST   /api/files/queue/clear  → { count, snapshot }
  *   DELETE /api/files/queue/:jobId → { job, snapshot }
+ *   DELETE /api/files/tombstones   → { count, snapshot }
  *   POST   /api/files/requeue      → { job, snapshot }
  */
 const API_BASE = '/api/files';
@@ -70,6 +72,12 @@ export const abortQueue = () => request(`${API_BASE}/queue/abort`, { method: 'PO
 
 /** Retry: alle error-Jobs zurück auf pending. */
 export const retryErroredQueue = () => request(`${API_BASE}/queue/retry-errored`, { method: 'POST' });
+
+/** Queue leeren: alle Jobs außer den laufenden verwerfen. */
+export const clearQueue = () => request(`${API_BASE}/queue/clear`, { method: 'POST' });
+
+/** Tombstones entfernen: files-Zeilen mit Status 'deleted' löschen. */
+export const deleteTombstones = () => request(`${API_BASE}/tombstones`, { method: 'DELETE' });
 
 /** Pending-Job entfernen (nur pending löschbar). */
 export const removeJob = (jobId) => request(`${API_BASE}/queue/${jobId}`, { method: 'DELETE' });

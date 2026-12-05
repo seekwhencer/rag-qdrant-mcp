@@ -364,3 +364,54 @@ describe('McpService instructions', () => {
         expect(McpServer.mock.calls[0][1].instructions).toBe('# X');
     });
 });
+
+describe('McpService buildToolsPreview', () => {
+    it('returns the tools/list payload for the current config', () => {
+        const svc = makeServiceWithImages(makeImages());
+        const preview = svc.buildToolsPreview();
+        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections', 'list_images', 'get_image']);
+        expect(preview.tools[0].description).toBe('Answer a question based on the documents indexed in Qdrant (RAG). Uses vector search in Qdrant + LLM answer.');
+    });
+
+    it('excludes tools requiring images when images is missing', () => {
+        const svc = makeService();
+        const preview = svc.buildToolsPreview();
+        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections']);
+    });
+
+    it('resolves the draft tools config (enabled + custom description) instead of the saved config', () => {
+        const svc = makeServiceWithImages(makeImages());
+        const preview = svc.buildToolsPreview({
+            ask: { enabled: true, description: 'Custom ask description' },
+            search: { enabled: false, description: '' },
+            get_collections: { enabled: true, description: '  ' },
+        });
+        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'get_collections', 'list_images', 'get_image']);
+        expect(preview.tools.find((t) => t.name === 'ask').description).toBe('Custom ask description');
+        // whitespace-only description falls back to the catalog default
+        expect(preview.tools.find((t) => t.name === 'get_collections').description).toBe('List all Qdrant collections with name, point count and vector configuration.');
+    });
+
+    it('applies the same enabled filter to the saved config via toolsConfig=null', () => {
+        const svc = new McpService({
+            search: { qdrant: { listCollections: vi.fn() }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+            images: makeImages(),
+            logger: { log: () => {}, error: () => {} },
+            config: { mcp: { tools: { ask: { enabled: false } } } }
+        });
+        const preview = svc.buildToolsPreview();
+        expect(preview.tools.map((t) => t.name)).toEqual(['search', 'get_collections', 'list_images', 'get_image']);
+    });
+
+    it('returns JSON Schema inputSchema matching the wire format', () => {
+        const svc = makeService();
+        const preview = svc.buildToolsPreview();
+        const ask = preview.tools.find((t) => t.name === 'ask');
+        expect(ask.inputSchema.type).toBe('object');
+        expect(ask.inputSchema.properties.question.type).toBe('string');
+        expect(ask.inputSchema.required).toEqual(['question']);
+        const getCollections = preview.tools.find((t) => t.name === 'get_collections');
+        expect(getCollections.inputSchema.type).toBe('object');
+        expect(getCollections.inputSchema.properties).toEqual({});
+    });
+});

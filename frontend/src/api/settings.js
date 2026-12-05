@@ -37,3 +37,12 @@ export const getSettings = () => request(API_BASE);
 /** Speichert einen Settings-Patch (z. B. `{ qdrant: { url } }`). */
 export const updateSettings = (patch) =>
   request(API_BASE, { method: 'PUT', body: JSON.stringify(patch) });
+
+/**
+ * Liefert die MCP-Client-Vorschau für einen (unsaved) Draft.
+ * @param {object|null} tools - Draft ({ [toolName]: { enabled, description } }).
+ *   `null` zeigt den aktuell konfigurierten Stand.
+ * @returns {Promise<{ tools: Array<{ name: string, description: string, inputSchema: object }> }>}
+ */
+export const previewMcpTools = (tools) =>
+  request('/api/mcp/preview', { method: 'POST', body: JSON.stringify(tools === null ? {} : { tools }) });

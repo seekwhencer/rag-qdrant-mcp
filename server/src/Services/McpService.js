@@ -183,6 +183,37 @@ class McpService {
     }
 
     /**
+     * Baut den genauen `tools/list`-Payload, den ein MCP-Client empfangen würde.
+     * Nutzt denselben Ablauf wie createServer() (Katalog-Reihenfolge,
+     * Enabled-/Images-Filter, resolveMeta) und wandelt die Zod-Schemas in die
+     * gleiche JSON-Schema-Repräsentation um (draft-2020-12).
+     *
+     * @param {object|null} [toolsConfig] - Ungespeicherter Draft ({ [name]: { enabled, description } }).
+     *   `null` verwendet die aktuell konfigurierten Settings (dieses.config.mcp.tools).
+     * @returns {{ tools: Array<{ name: string, description: string, inputSchema: object }> }}
+     */
+    buildToolsPreview(toolsConfig = null) {
+        const mcpTools = toolsConfig === null
+            ? (this.config?.mcp?.tools ?? {})
+            : toolsConfig;
+        const registrations = this.buildToolRegistrations();
+        const tools = [];
+        for (const entry of this.catalog.getCatalog()) {
+            if (entry.requiresImages && !this.images) continue;
+            const meta = this.catalog.resolveMeta(entry.name, { tools: mcpTools });
+            if (!meta || meta.enabled === false) continue;
+            const spec = registrations[entry.name];
+            if (!spec) continue;
+            tools.push({
+                name: entry.name,
+                description: meta.description,
+                inputSchema: z.toJSONSchema(spec.inputSchema, { target: 'draft-2020-12', io: 'input' })
+            });
+        }
+        return { tools };
+    }
+
+    /**
      * Creates and configures an MCP server with the configured tools.
      * @returns {McpServer}
      */

@@ -448,4 +448,44 @@ describe('FileQueue', () => {
         expect(result.map((j) => j.path)).toEqual(['p5.txt', 'p4.txt']);
         expect(result.map((j) => j.status)).toEqual(['pending', 'pending']);
     });
+
+    it('clear: verwirft pending-Jobs, behält den laufenden Job', async () => {
+        let release;
+        const gate = new Promise((r) => (release = r));
+        const processor = {
+            async process(job) {
+                if (job.path === 'docs/active.txt') await gate;
+                return { ok: true };
+            }
+        };
+        const queue = new FileQueue({ config: baseConfig, processor });
+        queue.enqueue('docs/active.txt', 'create'); // wird sofort processing (concurrency 1)
+        queue.enqueue('docs/waiting.txt', 'create'); // pending
+
+        await flush();
+        const count = queue.clear();
+
+        expect(count).toBe(1);
+        expect(queue.list()).toHaveLength(1);
+        expect(queue.list()[0].path).toBe('docs/active.txt');
+
+        release();
+        await flush();
+    });
+
+    it('clear: entfernt auch error-Jobs (endgültig fehlgeschlagen)', async () => {
+        const queue = new FileQueue({
+            config: { storage: { concurrency: 1, retryDelaySec: 0, maxRetries: 0 } },
+            processor: makeProcessor({ fail: true })
+        });
+        queue.enqueue('docs/a.txt', 'create');
+        await flush();
+        expect(queue.list()[0].status).toBe('error');
+
+        queue.pause();
+        queue.enqueue('docs/b.txt', 'create');
+
+        expect(queue.clear()).toBe(2);
+        expect(queue.list()).toHaveLength(0);
+    });
 });

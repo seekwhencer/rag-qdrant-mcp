@@ -17,6 +17,7 @@ const VALID_EVENTS = ['create', 'modify', 'delete'];
  * - abort(): alle pending → cancelled, Dispatcher stoppt, aktive Jobs
  *   bekommen AbortSignal (brechen sofort ab).
  * - remove(id): nur pending-Jobs löschbar.
+ * - clear(): alle Jobs außer laufenden verwerfen (Queue leeren).
  * - Retry: Job error → falls retries < maxRetries: retries++,
  *   retryAt = now + retryDelaySec, zurück in pending. Dispatcher überspringt
  *   Jobs mit retryAt in der Zukunft. Danach: endgültig error.
@@ -275,6 +276,25 @@ class FileQueue extends EventEmitter {
         this.discardJob(id);
         this.emitChange('remove', job);
         return job;
+    }
+
+    /**
+     * Leert die Queue: verwirft alle Jobs außer den laufenden (processing).
+     * Laufende Jobs laufen zu Ende — zum Abbrechen gibt es abort().
+     * @returns {number} Anzahl der verworfenen Jobs
+     */
+    clear() {
+        let count = 0;
+        for (const job of [...this.jobs.values()]) {
+            if (job.status === 'processing') continue;
+            this.discardJob(job.id);
+            count++;
+        }
+        if (count > 0) {
+            this.logger.log(this.label, `${count} Jobs entfernt (Queue geleert)`);
+            this.emitChange('clear', { count });
+        }
+        return count;
     }
 
     /**
