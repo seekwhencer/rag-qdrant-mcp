@@ -41,6 +41,7 @@
   font-size: var(--fs-xs);
   font-weight: 600;
   margin-left: var(--space-2);
+  font-family: var(--font-mono);
 }
 
 .files__status.is-on {
@@ -224,6 +225,7 @@
   border: 1px solid var(--color-border);
   color: var(--color-text-secondary);
   background-color: var(--color-surface);
+  font-family: var(--font-mono);
 }
 
 .files__tag--create {

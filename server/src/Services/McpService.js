@@ -13,14 +13,16 @@ class McpService {
      * @param {object} params - Service dependencies
      * @param {Search} params.search - Search service
      * @param {ImageStore} [params.images] - ImageStore (optional; aktiviert list_images/get_image)
+     * @param {ImageAnalysisStore} [params.imageAnalysisStore] - ImageAnalysisStore (optional; aktiviert get_image_analysis + Analyse-Status in list_images)
      * @param {Logger} [params.logger] - Logger instance
      * @param {Config} [params.config] - Config (optional; mcp.tools Steuert enabled/description)
      * @param {McpToolCatalog} [params.catalog] - Katalog (optional; Tests können es injizieren)
      * @param {McpPromptCatalog} [params.promptCatalog] - Prompt-Katalog (optional; Tests können es injizieren)
      */
-    constructor({ search, images, logger, config, catalog, promptCatalog }) {
+    constructor({ search, images, imageAnalysisStore, logger, config, catalog, promptCatalog }) {
         this.search = search;
         this.images = images;
+        this.imageAnalysisStore = imageAnalysisStore || null;
         this.config = config;
         this.catalog = catalog || new McpToolCatalog();
         this.promptCatalog = promptCatalog || new McpPromptCatalog();
@@ -130,8 +132,20 @@ class McpService {
                     if (!rows.length) {
                         return { content: [{ type: 'text', text: `Keine Bilder für '${source}'.` }], isError: false };
                     }
-                    const lines = rows.map((r) =>
-                        `- ${r.hash} · S. ${r.page ?? '?'} · ${r.width}x${r.height} · ${Math.round((r.sizeBytes || 0) / 1024)} KB${r.caption ? ` · ${r.caption}` : ''}`);
+                    // Analyse-Status pro Bild (falls ImageAnalysisStore injiziert):
+                    // damit der LLM weiß, ob eine Analyse vorhanden ist.
+                    let statuses = null;
+                    if (this.imageAnalysisStore) {
+                        try {
+                            statuses = await this.imageAnalysisStore.listStatuses(rows.map((r) => r.hash));
+                        } catch (err) {
+                            this.logger.error(this.label, 'listStatuses fehlgeschlagen', { error: err?.message });
+                        }
+                    }
+                    const lines = rows.map((r) => {
+                        const analysis = statuses ? ` · Analyse: ${statuses.get(r.hash) ?? 'none'}` : '';
+                        return `- ${r.hash} · S. ${r.page ?? '?'} · ${r.width}x${r.height} · ${Math.round((r.sizeBytes || 0) / 1024)} KB${r.caption ? ` · ${r.caption}` : ''}${analysis}`;
+                    });
                     return {
                         content: [{ type: 'text', text: `Bilder für ${source}:\n${lines.join('\n')}\n\nAufruf: get_image(hash='<hash>')` }]
                     };
@@ -159,8 +173,81 @@ class McpService {
                         ]
                     };
                 }
+            },
+            get_image_analysis: {
+                inputSchema: z.object({
+                    hash: z.string().describe('Bild-Hash (64 Zeichen, aus list_images).')
+                }),
+                handler: async ({ hash }) => {
+                    if (!this.imageAnalysisStore) {
+                        return { content: [{ type: 'text', text: 'Bild-Analyse ist nicht verfügbar (kein imageAnalysisStore).' }], isError: true };
+                    }
+                    let analysis;
+                    try {
+                        analysis = await this.imageAnalysisStore.findByHash(hash);
+                    } catch (err) {
+                        return { content: [{ type: 'text', text: `Bild-Analyse konnte nicht geladen werden: ${err.message}` }], isError: true };
+                    }
+                    if (!analysis) {
+                        return { content: [{ type: 'text', text: `Bild-Analyse mit Hash '${hash}' nicht gefunden.` }], isError: true };
+                    }
+                    if (analysis.status !== 'done') {
+                        const detail = analysis.status === 'error' && analysis.error ? ` (Fehler: ${analysis.error})` : '';
+                        return {
+                            content: [{ type: 'text', text: `Analyse für Hash '${hash}' noch nicht abgeschlossen — Status: ${analysis.status}${detail}.` }],
+                            isError: false
+                        };
+                    }
+                    const linkedTextChunks = await this._resolveLinkedTextChunks(analysis.linkedTextIds);
+                    const payload = {
+                        hash: analysis.hash,
+                        description: analysis.description,
+                        isTable: analysis.isTable,
+                        table: analysis.tableJson,
+                        model: analysis.model,
+                        linked_text_chunks: linkedTextChunks
+                    };
+                    return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+                }
             }
         };
+    }
+
+    /**
+     * Löst `linked_text_ids` in Text-Chunks auf (Plan §6b.4): Punkte per
+     * Point-ID aus Qdrant holen (Muster `ImageLinker._retrieveByIds`).
+     * Verwaiste/fehlende Punkte werden übersprungen; Fehler sind Best-Effort
+     * (Log + leere Liste). Ohne IDs oder ohne Qdrant-Client → [].
+     * @param {string[]} ids - Qdrant-Point-UUIDs
+     * @returns {Promise<Array<{path: string, page: number|null, text: string}>>}
+     */
+    async _resolveLinkedTextChunks(ids) {
+        if (!Array.isArray(ids) || ids.length === 0) return [];
+        const qdrant = this.search?.qdrant;
+        if (!qdrant?.client) return [];
+        try {
+            const records = await qdrant.client.retrieve(qdrant.collection, {
+                ids,
+                with_payload: true,
+                with_vector: false
+            });
+            const points = Array.isArray(records) ? records : [];
+            const chunks = [];
+            for (const point of points) {
+                if (!point) continue;
+                const payload = point.payload || {};
+                const pageNumbers = Array.isArray(payload.page_numbers) ? payload.page_numbers : [];
+                chunks.push({
+                    path: payload.path ?? payload.source ?? '',
+                    page: pageNumbers.length ? pageNumbers[0] : null,
+                    text: payload.text || ''
+                });
+            }
+            return chunks;
+        } catch (err) {
+            this.logger.error(this.label, 'linked_text_chunks konnten nicht aufgelöst werden', { error: err?.message });
+            return [];
+        }
     }
 
     /**

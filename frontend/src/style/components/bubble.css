@@ -1,0 +1,50 @@
+/* ===== Bubble-Hilfe (Tooltip, wiederverwendbar) =====
+   Die Bubble wird per Portal mit position:fixed gerendert (siehe
+   components/ui/BubbleHelp.jsx) und dadurch von overflow-Containern nicht
+   abgeschnitten. Hier nur die Sichtbarkeit des Anchors + Bubble-Design. */
+
+/* Trigger-Container: Block, damit das Kind (z. B. Bild-Button) die volle
+   Breite nutzen kann und Hover auf dem Kind == Hover auf dem Anchor ist. */
+.bubble-help__anchor {
+  display: block;
+}
+
+.bubble-help {
+  position: fixed;
+  z-index: 130;
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* Pfeil: gedrehtes Quadrat; zeigende Kante je nach Platzierung. */
+.bubble-help__arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background-color: var(--color-surface);
+  border-right: 1px solid var(--color-border-strong);
+  border-bottom: 1px solid var(--color-border-strong);
+  transform: rotate(45deg);
+}
+
+.bubble-help--top .bubble-help__arrow {
+  bottom: -5px;
+}
+
+.bubble-help--bottom .bubble-help__arrow {
+  top: -5px;
+  transform: rotate(225deg);
+}
+
+.bubble-help__text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { McpToolCatalog } from './Services/MCP/McpToolCatalog.js';
 import { McpPromptCatalog } from './Services/MCP/McpPromptCatalog.js';
+import { ANALYSIS_PROMPT_DEFAULT } from './Services/VisionService.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -69,6 +70,27 @@ const VISION_PARAMS = {
     key: { env: 'VISION_KEY', type: 'string', default: '' },
     // Status-Polling-Intervall in Sekunden (Services auf der Dashboard-Seite).
     statusPollIntervalSec: { env: 'VISION_STATUS_POLL_INTERVAL_SEC', type: 'integer', default: 30 },
+    // Bild-Analyse (PLAN_SERVER_IMAGE_PROCESSING.md §8).
+    analysisTemperature: { env: 'VISION_ANALYSIS_TEMPERATURE', type: 'number', default: 0 },
+    analysisMaxTokens: { env: 'VISION_ANALYSIS_MAX_TOKENS', type: 'integer', default: 1024 },
+    // Max-Tokens-Limit pro Detailgrad (Re-Analyse-Pulldown; 'standard' nutzt analysisMaxTokens).
+    analysisMaxTokensDetailed: { env: 'VISION_ANALYSIS_MAX_TOKENS_DETAILED', type: 'integer', default: 2048 },
+    analysisMaxTokensExhaustive: { env: 'VISION_ANALYSIS_MAX_TOKENS_EXHAUSTIVE', type: 'integer', default: 4096 },
+    analysisTimeoutSec: { env: 'VISION_ANALYSIS_TIMEOUT_SEC', type: 'integer', default: 120 },
+    analysisPrompt: { env: 'VISION_ANALYSIS_PROMPT', type: 'string', default: ANALYSIS_PROMPT_DEFAULT },
+    analysisIncludeContext: { env: 'VISION_ANALYSIS_INCLUDE_CONTEXT', type: 'boolean', default: true },
+    analysisMultipleTables: { env: 'VISION_ANALYSIS_MULTIPLE_TABLES', type: 'boolean', default: false },
+    // Queue-Verhalten + Verknüpfung (PLAN_SERVER_IMAGE_PROCESSING.md §8).
+    analyzeImages: { env: 'VISION_ANALYZE_IMAGES', type: 'boolean', default: false },
+    analysisConcurrency: { env: 'VISION_ANALYSIS_CONCURRENCY', type: 'integer', default: 1 },
+    analysisPollIntervalSec: { env: 'VISION_ANALYSIS_POLL_INTERVAL_SEC', type: 'integer', default: 10 },
+    analysisMaxRetries: { env: 'VISION_ANALYSIS_MAX_RETRIES', type: 'integer', default: 3 },
+    analysisRetryDelaySec: { env: 'VISION_ANALYSIS_RETRY_DELAY_SEC', type: 'integer', default: 10 },
+    analysisIndexTargets: { env: 'VISION_ANALYSIS_INDEX_TARGETS', type: 'string', default: 'both' },
+    analysisMaxImageBytes: { env: 'VISION_ANALYSIS_MAX_IMAGE_BYTES', type: 'integer', default: 20 },
+    resolveImageLinks: { env: 'VISION_RESOLVE_IMAGE_LINKS', type: 'boolean', default: true },
+    maxImagesPerResult: { env: 'VISION_MAX_IMAGES_PER_RESULT', type: 'integer', default: 3 },
+    linkFallbackPages: { env: 'VISION_LINK_FALLBACK_PAGES', type: 'integer', default: 1 },
 };
 
 const DEFAULT_INSTRUCTIONS = '# RAG Qdrant MCP\n\nThis server answers questions and searches documents indexed in Qdrant.\n\nGround every answer in what the tools return. If a tool returns nothing, say so instead of guessing. For unfamiliar tasks, start by reading the tool descriptions returned by `tools/list`.';
@@ -428,6 +450,42 @@ class Config extends EventEmitter {
         if (typeof v.key !== 'string') errors.push('vision.key muss ein String sein');
         if (!Number.isInteger(v.statusPollIntervalSec) || v.statusPollIntervalSec < 1)
             errors.push('vision.statusPollIntervalSec muss eine Ganzzahl >= 1 sein');
+        if (typeof v.analyzeImages !== 'boolean')
+            errors.push('vision.analyzeImages muss ein Boolean sein');
+        if (!Number.isInteger(v.analysisConcurrency) || v.analysisConcurrency < 1 || v.analysisConcurrency > 16)
+            errors.push('vision.analysisConcurrency muss eine Ganzzahl zwischen 1 und 16 sein');
+        if (!Number.isInteger(v.analysisPollIntervalSec) || v.analysisPollIntervalSec < 1)
+            errors.push('vision.analysisPollIntervalSec muss eine Ganzzahl >= 1 sein');
+        if (!Number.isInteger(v.analysisMaxRetries) || v.analysisMaxRetries < 0)
+            errors.push('vision.analysisMaxRetries muss eine Ganzzahl >= 0 sein');
+        if (!Number.isInteger(v.analysisRetryDelaySec) || v.analysisRetryDelaySec < 0)
+            errors.push('vision.analysisRetryDelaySec muss eine Ganzzahl >= 0 sein');
+        if (!Number.isInteger(v.analysisTimeoutSec) || v.analysisTimeoutSec < 1)
+            errors.push('vision.analysisTimeoutSec muss eine Ganzzahl >= 1 sein');
+        if (typeof v.analysisPrompt !== 'string' || v.analysisPrompt.trim() === '')
+            errors.push('vision.analysisPrompt muss ein nicht-leerer String sein');
+        if (typeof v.analysisTemperature !== 'number' || v.analysisTemperature < 0 || v.analysisTemperature > 2)
+            errors.push('vision.analysisTemperature muss eine Zahl zwischen 0 und 2 sein');
+        if (!Number.isInteger(v.analysisMaxTokens) || v.analysisMaxTokens < 1)
+            errors.push('vision.analysisMaxTokens muss eine Ganzzahl >= 1 sein');
+        if (!Number.isInteger(v.analysisMaxTokensDetailed) || v.analysisMaxTokensDetailed < 1)
+            errors.push('vision.analysisMaxTokensDetailed muss eine Ganzzahl >= 1 sein');
+        if (!Number.isInteger(v.analysisMaxTokensExhaustive) || v.analysisMaxTokensExhaustive < 1)
+            errors.push('vision.analysisMaxTokensExhaustive muss eine Ganzzahl >= 1 sein');
+        if (typeof v.analysisIncludeContext !== 'boolean')
+            errors.push('vision.analysisIncludeContext muss ein Boolean sein');
+        if (typeof v.analysisIndexTargets !== 'string' || !['description', 'table', 'both'].includes(v.analysisIndexTargets))
+            errors.push('vision.analysisIndexTargets muss "description", "table" oder "both" sein');
+        if (!Number.isInteger(v.analysisMaxImageBytes) || v.analysisMaxImageBytes < 1)
+            errors.push('vision.analysisMaxImageBytes muss eine Ganzzahl >= 1 sein');
+        if (typeof v.analysisMultipleTables !== 'boolean')
+            errors.push('vision.analysisMultipleTables muss ein Boolean sein');
+        if (typeof v.resolveImageLinks !== 'boolean')
+            errors.push('vision.resolveImageLinks muss ein Boolean sein');
+        if (!Number.isInteger(v.maxImagesPerResult) || v.maxImagesPerResult < 0)
+            errors.push('vision.maxImagesPerResult muss eine Ganzzahl >= 0 sein');
+        if (!Number.isInteger(v.linkFallbackPages) || v.linkFallbackPages < 0)
+            errors.push('vision.linkFallbackPages muss eine Ganzzahl >= 0 sein');
 
         const m = s.mcp || {};
         if (typeof m.enabled !== 'boolean') errors.push('mcp.enabled muss ein Boolean sein');

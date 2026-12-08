@@ -36,4 +36,11 @@ export const MCP_TOOLS = [
         params: [{ name: 'hash', type: 'string', required: true }],
         requiresImages: true,
     },
+    {
+        name: 'get_image_analysis',
+        defaultDescription: 'Return the LLM image analysis for an image identified by hash (from list_images): description, structured table (if any) and linked text chunks.',
+        requires: ['images'],
+        params: [{ name: 'hash', type: 'string', required: true }],
+        requiresImages: true,
+    },
 ];

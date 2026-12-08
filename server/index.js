@@ -9,6 +9,11 @@ import { ChatService } from './src/Services/ChatService.js';
 import { VisionService } from './src/Services/VisionService.js';
 import { LlmStatusService } from './src/Services/LlmStatusService.js';
 import { Database } from './src/Database.js';
+import { FileStore } from './src/Models/FileStore.js';
+import { ImageStore } from './src/Models/ImageStore.js';
+import { ImageAnalysisStore } from './src/Models/ImageAnalysisStore.js';
+import { ImageLinker } from './src/Services/Image/ImageLinker.js';
+import { ImageAnalysisService } from './src/Services/Image/ImageAnalysisService.js';
 
 class App {
     constructor(config = new Config()) {
@@ -33,6 +38,12 @@ class App {
             url: config.vision.url,
             model: config.vision.model,
             key: config.vision.key,
+            analysisTemperature: config.vision.analysisTemperature,
+            analysisMaxTokens: config.vision.analysisMaxTokens,
+            analysisTimeoutSec: config.vision.analysisTimeoutSec,
+            analysisPrompt: config.vision.analysisPrompt,
+            analysisIncludeContext: config.vision.analysisIncludeContext,
+            analysisMultipleTables: config.vision.analysisMultipleTables,
             logger: this.logger
         });
 
@@ -101,7 +112,33 @@ class App {
             vision: new LlmStatusService({ config: this.config, group: 'vision', logger: this.logger })
         };
 
-        this.server = new Server(this.config, this.search, this.database, this.logger, this.docling, this.llmStatus);
+        // Bild-Analyse (PLAN_SERVER_IMAGE_PROCESSING.md): Queue = DB-Zustand
+        // (`image_analyses`). FileStore + ImageStore werden geteilt: FileService
+        // nutzt denselben FileStore (ensureIds für enqueueImages), ImageLinker/
+        // ImageAnalysisService denselben ImageStore.
+        this.fileStore = new FileStore({ db: this.database, logger: this.logger });
+        this.imageStore = new ImageStore({ db: this.database, config, logger: this.logger });
+        this.imageAnalysisStore = new ImageAnalysisStore({ db: this.database, logger: this.logger });
+        this.imageLinker = new ImageLinker({
+            config,
+            qdrant: this.qdrant,
+            imageAnalysisStore: this.imageAnalysisStore,
+            imageStore: this.imageStore,
+            logger: this.logger
+        });
+        this.imageAnalysisService = new ImageAnalysisService({
+            config,
+            imageAnalysisStore: this.imageAnalysisStore,
+            imageStore: this.imageStore,
+            visionService: this.vision,
+            embeddingsService: this.embeddings,
+            qdrantService: this.qdrant,
+            fileStore: this.fileStore,
+            imageLinker: this.imageLinker,
+            logger: this.logger
+        });
+
+        this.server = new Server(this.config, this.search, this.database, this.logger, this.docling, this.llmStatus, this.imageAnalysisService, this.fileStore, this.imageStore, this.imageAnalysisStore);
     }
 
     async run() {

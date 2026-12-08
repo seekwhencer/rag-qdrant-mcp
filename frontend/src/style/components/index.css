@@ -1,6 +1,7 @@
 @import './form.css';
 @import './modal.css';
 @import './topbar.css';
+@import './bubble.css';
 @import './settings.css';
 @import './slider.css';
 @import './toggle.css';
@@ -8,3 +9,4 @@
 @import './logviewer.css';
 @import './dashboard.css';
 @import './files.css';
+@import './images.css';

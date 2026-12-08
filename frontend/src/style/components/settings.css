@@ -179,6 +179,36 @@
   opacity: 0.4;
 }
 
+/* ===== Feldgruppen (mehrere zusammenhängende Felder, z. B. Max-Tokens pro Detailgrad) ===== */
+.settings__fieldgroup {
+  grid-column: 1 / -1;
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background-color: var(--color-surface-alt);
+}
+
+.settings__fieldgroup > legend {
+  padding: 0 var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.settings__fieldgroup-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+@media (max-width: 520px) {
+  .settings__fieldgroup-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .settings__field--locked input::placeholder,
 .settings__field--locked textarea::placeholder {
   color: var(--color-muted);

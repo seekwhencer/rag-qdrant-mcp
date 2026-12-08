@@ -2,6 +2,7 @@
   "nav": {
     "dashboard": "Dashboard",
     "files": "File",
+    "images": "Immagini",
     "settings": "Impostazioni",
     "logs": "Log",
     "about": "Informazioni"
@@ -214,6 +215,122 @@
       }
     }
   },
+  "images": {
+    "title": "Immagini",
+    "subtitle": "Analisi immagini LLM",
+    "live": "Live",
+    "offline": "Offline",
+    "updated": "Aggiornato",
+    "loading": "Caricamento…",
+    "error": "Connessione al flusso immagini fallita.",
+    "retry": "Riprova",
+    "pageSize": {
+      "label": "Per pagina",
+      "all": "Tutti"
+    },
+    "stats": {
+      "pending": "In attesa",
+      "processing": "In elaborazione",
+      "done": "Completato",
+      "error": "Errore",
+      "images": "Immagini",
+      "tables": "Tabelle"
+    },
+    "queue": {
+      "title": "Coda analisi",
+      "file": "File",
+      "image": "Immagine",
+      "page": "Pagina",
+      "status": "Stato",
+      "retries": "Tentativi",
+      "error": "Errore",
+      "enqueuedAt": "Inserito",
+      "actions": "Azioni",
+      "pause": "Pausa",
+      "resume": "Riprendi",
+      "retryErrored": "Riprova errori"
+    },
+    "list": {
+      "title": "Analisi",
+      "file": "File",
+      "image": "Immagine",
+      "page": "Pagina",
+      "status": "Stato",
+      "table": "Tabella",
+      "tableBadge": "Tabella",
+      "description": "Descrizione",
+      "updatedAt": "Aggiornato"
+    },
+    "detail": {
+      "expand": "Espandi",
+      "collapse": "Comprimi",
+      "loading": "Caricamento…",
+      "loadError": "Dettagli analisi non caricabili.",
+      "description": "Descrizione",
+      "table": "Tabella",
+      "model": "Modello",
+      "error": "Errore",
+      "retries": "Tentativi",
+      "retryAt": "Prossimo tentativo",
+      "indexedAt": "Indicizzato",
+      "createdAt": "Creato",
+      "updatedAt": "Aggiornato"
+    },
+    "status": {
+      "pending": "In attesa",
+      "processing": "In elaborazione",
+      "done": "Completato",
+      "error": "Errore",
+      "skipped": "Saltato"
+    },
+    "empty": {
+      "queue": "Nessun job di analisi attivo.",
+      "list": "Nessuna analisi immagini."
+    },
+    "actions": {
+      "reanalyze": "Analizza di nuovo"
+    },
+    "detailLevel": {
+      "label": "Livello di dettaglio",
+      "hint": "Livello di dettaglio per la nuova analisi: descrizione immagine più dettagliata (più token)",
+      "standard": "Standard",
+      "detailed": "Dettagliato",
+      "exhaustive": "Massimo"
+    },
+    "filter": {
+      "q": "Parola chiave",
+      "qPlaceholder": "Cerca percorso o immagine…",
+      "clear": "Cancella",
+      "reset": "Reimposta filtri",
+      "isTable": {
+        "all": "Tutti",
+        "yes": "Solo tabelle",
+        "no": "Senza tabelle"
+      }
+    },
+    "view": {
+      "label": "Vista",
+      "list": "Elenco",
+      "gallery": "Galleria"
+    },
+    "gallery": {
+      "sort": "Ordina"
+    },
+    "sort": {
+      "asc": "Ordine crescente",
+      "desc": "Ordine decrescente"
+    },
+    "lightbox": {
+      "open": "Apri immagine",
+      "close": "Chiudi",
+      "prev": "Immagine precedente",
+      "next": "Immagine successiva",
+      "loading": "Immagine in caricamento…",
+      "error": "Immagine non caricabile.",
+      "showTable": "Mostra tabella",
+      "showImage": "Mostra immagine"
+    }
+  },
   "pages": {
     "logs": {
       "title": "Log",
@@ -350,7 +467,44 @@
       "key": "API key",
       "keyHint": "Lascia vuoto = invariato. Inviato come `Authorization: Bearer <key>`. La variabile d'ambiente `CHAT_KEY`/`VISION_KEY` ha la precedenza.",
       "statusPollIntervalSec": "Intervallo poll stato (sec)",
-      "statusPollIntervalSecHint": "Ogni quanto l'endpoint chat/vision viene interrogato per lo stato (dashboard)."
+      "statusPollIntervalSecHint": "Ogni quanto l'endpoint chat/vision viene interrogato per lo stato (dashboard).",
+      "analyzeImages": "Analisi immagini",
+      "analyzeImagesHint": "Analizza automaticamente le immagini estratte con il modello vision (descrizione + estrazione tabelle). Opt-in.",
+      "analysisConcurrency": "Analisi parallele",
+      "analysisConcurrencyHint": "Chiamate vision simultanee max (1–16).",
+      "analysisPollIntervalSec": "Intervallo sweep (sec)",
+      "analysisPollIntervalSecHint": "Ogni quanto la coda viene controllata per nuove analisi o analisi bloccate.",
+      "analysisMaxRetries": "Max retry",
+      "analysisMaxRetriesHint": "Tentativi di riprova per immagine prima di segnarla come errore.",
+      "analysisRetryDelaySec": "Ritardo retry (sec)",
+      "analysisRetryDelaySecHint": "Tempo di attesa tra due tentativi di riprova.",
+      "analysisTimeoutSec": "Timeout per chiamata (sec)",
+      "analysisTimeoutSecHint": "Durata massima per chiamata vision.",
+      "analysisPrompt": "Prompt di analisi",
+      "analysisPromptHint": "Prompt per l'analisi delle immagini (override del prompt predefinito).",
+      "analysisTemperature": "Temperatura",
+      "analysisTemperatureHint": "Temperatura di campionamento per chiamata vision (0–2, 0 = deterministico).",
+      "maxTokensGroup": "Max token per livello di dettaglio",
+      "analysisMaxTokens": "Standard",
+      "analysisMaxTokensHint": "Limite superiore per la lunghezza della risposta per immagine (livello di dettaglio: Standard).",
+      "analysisMaxTokensDetailed": "Dettagliato",
+      "analysisMaxTokensDetailedHint": "Limite superiore per la lunghezza della risposta per immagine (livello di dettaglio: Dettagliato).",
+      "analysisMaxTokensExhaustive": "Massimo",
+      "analysisMaxTokensExhaustiveHint": "Limite superiore per la lunghezza della risposta per immagine (livello di dettaglio: Massimo).",
+      "analysisIncludeContext": "Includi contesto file",
+      "analysisIncludeContextHint": "Includi percorso file, pagina e didascalia nel prompt.",
+      "analysisIndexTargets": "Destinazioni indice Qdrant",
+      "analysisIndexTargetsHint": "Cosa viene indicizzato in Qdrant: descrizione, tabella o entrambi.",
+      "analysisMaxImageBytes": "Max dimensione immagine (MB)",
+      "analysisMaxImageBytesHint": "Le immagini più grandi di questo limite vengono saltate.",
+      "analysisMultipleTables": "Più tabelle",
+      "analysisMultipleTablesHint": "Estrai più tabelle per immagine (array tables[]) invece della sola tabella dominante.",
+      "resolveImageLinks": "Risolvi collegamenti immagini",
+      "resolveImageLinksHint": "Arricchisci i risultati di testo con contesto immagini e i risultati di immagini con contesto di testo (a tempo di retrieval).",
+      "maxImagesPerResult": "Max immagini per risultato",
+      "maxImagesPerResultHint": "Budget token: quante immagini per risultato di ricerca vengono inviate come payload immagine reali.",
+      "linkFallbackPages": "Raggio pagine fallback",
+      "linkFallbackPagesHint": "±N pagine per il fallback del collegamento testo-immagine."
     },
     "mcp": {
       "title": "MCP",
@@ -498,7 +652,7 @@
         },
         {
           "title": "Server MCP",
-          "desc": "Esposta tramite Streamable HTTP (/mcp): strumenti ask, search, get_collections, list_images e get_image più prompt per assistenti AI."
+          "desc": "Esposta tramite Streamable HTTP (/mcp): strumenti ask, search, get_collections, list_images, get_image e get_image_analysis più prompt per assistenti AI."
         },
         {
           "title": "Pipeline file",

@@ -42,6 +42,19 @@ const makeServiceWithInstructions = (instructions) => new McpService({
     config: { mcp: { instructions } }
 });
 
+const makeAnalysisStore = (overrides = {}) => ({
+    findByHash: vi.fn().mockResolvedValue(null),
+    listStatuses: vi.fn().mockResolvedValue(new Map()),
+    ...overrides
+});
+
+const makeServiceWithAnalysis = (images, imageAnalysisStore, qdrant = {}) => new McpService({
+    search: { qdrant: { listCollections: vi.fn(), collection: 'docs', client: { retrieve: vi.fn().mockResolvedValue([]), ...qdrant } }, searchAndReturnChunks: vi.fn().mockResolvedValue([]) },
+    images,
+    imageAnalysisStore,
+    logger: { log: () => {}, error: () => {} }
+});
+
 describe('McpService', () => {
     beforeEach(() => {
         Object.keys(registered).forEach((k) => delete registered[k]);
@@ -107,7 +120,7 @@ describe('McpService', () => {
         expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'search']);
         const svcWithImages = makeServiceWithImages(makeImages());
         svcWithImages.createServer();
-        expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'get_image', 'list_images', 'search']);
+        expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'get_image', 'get_image_analysis', 'list_images', 'search']);
     });
 
     it('registers ask, search and get_collections', () => {
@@ -195,10 +208,10 @@ describe('McpService', () => {
         expect(res.content[0].text).toContain('ECONNREFUSED');
     });
 
-    it('registers all 5 tools when images is injected', () => {
+    it('registers all 6 tools when images is injected', () => {
         const svc = makeServiceWithImages(makeImages());
         svc.createServer();
-        expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'get_image', 'list_images', 'search']);
+        expect(Object.keys(registered).sort()).toEqual(['ask', 'get_collections', 'get_image', 'get_image_analysis', 'list_images', 'search']);
     });
 
     it('list_images returns formatted rows with hash, page, size and caption', async () => {
@@ -369,7 +382,7 @@ describe('McpService buildToolsPreview', () => {
     it('returns the tools/list payload for the current config', () => {
         const svc = makeServiceWithImages(makeImages());
         const preview = svc.buildToolsPreview();
-        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections', 'list_images', 'get_image']);
+        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections', 'list_images', 'get_image', 'get_image_analysis']);
         expect(preview.tools[0].description).toBe('Answer a question based on the documents indexed in Qdrant (RAG). Uses vector search in Qdrant + LLM answer.');
     });
 
@@ -386,7 +399,7 @@ describe('McpService buildToolsPreview', () => {
             search: { enabled: false, description: '' },
             get_collections: { enabled: true, description: '  ' },
         });
-        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'get_collections', 'list_images', 'get_image']);
+        expect(preview.tools.map((t) => t.name)).toEqual(['ask', 'get_collections', 'list_images', 'get_image', 'get_image_analysis']);
         expect(preview.tools.find((t) => t.name === 'ask').description).toBe('Custom ask description');
         // whitespace-only description falls back to the catalog default
         expect(preview.tools.find((t) => t.name === 'get_collections').description).toBe('List all Qdrant collections with name, point count and vector configuration.');
@@ -400,7 +413,7 @@ describe('McpService buildToolsPreview', () => {
             config: { mcp: { tools: { ask: { enabled: false } } } }
         });
         const preview = svc.buildToolsPreview();
-        expect(preview.tools.map((t) => t.name)).toEqual(['search', 'get_collections', 'list_images', 'get_image']);
+        expect(preview.tools.map((t) => t.name)).toEqual(['search', 'get_collections', 'list_images', 'get_image', 'get_image_analysis']);
     });
 
     it('returns JSON Schema inputSchema matching the wire format', () => {
@@ -413,5 +426,184 @@ describe('McpService buildToolsPreview', () => {
         const getCollections = preview.tools.find((t) => t.name === 'get_collections');
         expect(getCollections.inputSchema.type).toBe('object');
         expect(getCollections.inputSchema.properties).toEqual({});
+    });
+});
+
+describe('McpService get_image_analysis', () => {
+    beforeEach(() => {
+        Object.keys(registered).forEach((k) => delete registered[k]);
+    });
+
+    it('get_image_analysis returns a text-JSON with description, table and linked_text_chunks', async () => {
+        const analysis = {
+            hash: 'h1',
+            status: 'done',
+            description: 'Eine Tabelle mit Umsätzen.',
+            isTable: true,
+            tableJson: { title: 'Q1', headers: ['Spalte'], rows: [['1']] },
+            linkedTextIds: ['uuid-1'],
+            model: 'llama3.2-vision'
+        };
+        const store = makeAnalysisStore({ findByHash: vi.fn().mockResolvedValue(analysis) });
+        const retrieve = vi.fn().mockResolvedValue([
+            { id: 'uuid-1', payload: { text: 'Absatztext.', path: 'docs/a.pdf', page_numbers: [2] } }
+        ]);
+        const svc = makeServiceWithAnalysis(makeImages(), store, { retrieve });
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'h1' });
+
+        expect(store.findByHash).toHaveBeenCalledWith('h1');
+        expect(retrieve).toHaveBeenCalledWith('docs', { ids: ['uuid-1'], with_payload: true, with_vector: false });
+        expect(res.isError).toBeUndefined();
+        const payload = JSON.parse(res.content[0].text);
+        expect(payload.hash).toBe('h1');
+        expect(payload.description).toBe('Eine Tabelle mit Umsätzen.');
+        expect(payload.isTable).toBe(true);
+        expect(payload.table).toEqual({ title: 'Q1', headers: ['Spalte'], rows: [['1']] });
+        expect(payload.model).toBe('llama3.2-vision');
+        expect(payload.linked_text_chunks).toEqual([{ path: 'docs/a.pdf', page: 2, text: 'Absatztext.' }]);
+    });
+
+    it('get_image_analysis returns isError for an unknown hash', async () => {
+        const store = makeAnalysisStore();
+        const svc = makeServiceWithAnalysis(makeImages(), store);
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'nope' });
+
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toContain('nicht gefunden');
+    });
+
+    it('get_image_analysis reports a not-done status without JSON payload', async () => {
+        const store = makeAnalysisStore({
+            findByHash: vi.fn().mockResolvedValue({ hash: 'h1', status: 'pending', description: null, error: null })
+        });
+        const svc = makeServiceWithAnalysis(makeImages(), store);
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'h1' });
+
+        expect(res.isError).toBe(false);
+        expect(res.content[0].text).toContain('pending');
+    });
+
+    it('get_image_analysis includes the error message for a failed analysis', async () => {
+        const store = makeAnalysisStore({
+            findByHash: vi.fn().mockResolvedValue({ hash: 'h1', status: 'error', description: null, error: 'Vision-Call fehlgeschlagen' })
+        });
+        const svc = makeServiceWithAnalysis(makeImages(), store);
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'h1' });
+
+        expect(res.isError).toBe(false);
+        expect(res.content[0].text).toContain('error');
+        expect(res.content[0].text).toContain('Vision-Call fehlgeschlagen');
+    });
+
+    it('get_image_analysis returns an empty linked_text_chunks list without a retrieve call when linked_text_ids is empty', async () => {
+        const store = makeAnalysisStore({
+            findByHash: vi.fn().mockResolvedValue({ hash: 'h1', status: 'done', description: 'x', isTable: false, tableJson: null, linkedTextIds: [], model: null })
+        });
+        const retrieve = vi.fn();
+        const svc = makeServiceWithAnalysis(makeImages(), store, { retrieve });
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'h1' });
+
+        expect(retrieve).not.toHaveBeenCalled();
+        const payload = JSON.parse(res.content[0].text);
+        expect(payload.linked_text_chunks).toEqual([]);
+    });
+
+    it('get_image_analysis skips orphaned chunk ids and degrades gracefully on retrieve errors', async () => {
+        const store = makeAnalysisStore({
+            findByHash: vi.fn().mockResolvedValue({ hash: 'h1', status: 'done', description: 'x', isTable: false, tableJson: null, linkedTextIds: ['uuid-1', 'uuid-2'], model: null })
+        });
+        const retrieve = vi.fn().mockRejectedValue(new Error('qdrant down'));
+        const svc = makeServiceWithAnalysis(makeImages(), store, { retrieve });
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'h1' });
+
+        expect(res.isError).toBeUndefined();
+        const payload = JSON.parse(res.content[0].text);
+        expect(payload.linked_text_chunks).toEqual([]);
+    });
+
+    it('get_image_analysis returns isError when no imageAnalysisStore is injected', async () => {
+        const svc = makeServiceWithImages(makeImages());
+        svc.createServer();
+
+        const res = await registered.get_image_analysis.handler({ hash: 'h1' });
+
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toContain('nicht verfügbar');
+    });
+});
+
+describe('McpService list_images analysis status', () => {
+    beforeEach(() => {
+        Object.keys(registered).forEach((k) => delete registered[k]);
+    });
+
+    it('list_images appends the analysis status per image', async () => {
+        const images = makeImages([
+            { hash: 'h1', name: 'image_1.png', mimeType: 'image/png', sizeBytes: 48000, width: 100, height: 50, page: 1, caption: null },
+            { hash: 'h2', name: 'image_2.png', mimeType: 'image/png', sizeBytes: 24000, width: 80, height: 40, page: 2, caption: null }
+        ]);
+        const store = makeAnalysisStore({
+            listStatuses: vi.fn().mockResolvedValue(new Map([['h1', 'done'], ['h2', 'error']]))
+        });
+        const svc = makeServiceWithAnalysis(images, store);
+        svc.createServer();
+
+        const res = await registered.list_images.handler({ source: 'a.md' });
+
+        expect(store.listStatuses).toHaveBeenCalledWith(['h1', 'h2']);
+        expect(res.isError).not.toBe(true);
+        expect(res.content[0].text).toContain('Analyse: done');
+        expect(res.content[0].text).toContain('Analyse: error');
+    });
+
+    it('list_images marks images without an analysis row as none', async () => {
+        const images = makeImages([
+            { hash: 'h1', name: 'image_1.png', mimeType: 'image/png', sizeBytes: 48000, width: 100, height: 50, page: 1, caption: null }
+        ]);
+        const store = makeAnalysisStore({ listStatuses: vi.fn().mockResolvedValue(new Map()) });
+        const svc = makeServiceWithAnalysis(images, store);
+        svc.createServer();
+
+        const res = await registered.list_images.handler({ source: 'a.md' });
+
+        expect(res.content[0].text).toContain('Analyse: none');
+    });
+
+    it('list_images keeps the old shape when no imageAnalysisStore is injected', async () => {
+        const images = makeImages([
+            { hash: 'h1', name: 'image_1.png', mimeType: 'image/png', sizeBytes: 48000, width: 100, height: 50, page: 1, caption: null }
+        ]);
+        const svc = makeServiceWithImages(images);
+        svc.createServer();
+
+        const res = await registered.list_images.handler({ source: 'a.md' });
+
+        expect(res.content[0].text).not.toContain('Analyse:');
+    });
+
+    it('list_images degrades gracefully when listStatuses fails', async () => {
+        const images = makeImages([
+            { hash: 'h1', name: 'image_1.png', mimeType: 'image/png', sizeBytes: 48000, width: 100, height: 50, page: 1, caption: null }
+        ]);
+        const store = makeAnalysisStore({ listStatuses: vi.fn().mockRejectedValue(new Error('db down')) });
+        const svc = makeServiceWithAnalysis(images, store);
+        svc.createServer();
+
+        const res = await registered.list_images.handler({ source: 'a.md' });
+
+        expect(res.isError).not.toBe(true);
+        expect(res.content[0].text).not.toContain('Analyse:');
     });
 });

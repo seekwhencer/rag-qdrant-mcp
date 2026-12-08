@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import DashboardPage from './pages/DashboardPage.jsx';
 import FilesPage from './pages/FilesPage.jsx';
+import ImagesPage from './pages/ImagesPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
 import AboutPage from './pages/AboutPage.jsx';
 import LogsPage from './pages/LogsPage.jsx';
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/files" element={<FilesPage />} />
+        <Route path="/images" element={<ImagesPage />} />
         <Route path="/settings/:category/:sub?" element={<SettingsPage />} />
         <Route path="/logs" element={<LogsPage />} />
         <Route path="/about" element={<AboutPage />} />

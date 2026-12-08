@@ -345,7 +345,7 @@ describe('Config mcp tools group', () => {
             expect(written.mcpCatalog).toBeUndefined();
             expect(written.mcp.enabled).toBe(false);
             const settings = config.getSettings();
-            expect(settings.mcpCatalog.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections', 'list_images', 'get_image']);
+            expect(settings.mcpCatalog.map((t) => t.name)).toEqual(['ask', 'search', 'get_collections', 'list_images', 'get_image', 'get_image_analysis']);
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
@@ -1467,6 +1467,185 @@ describe('Config search group', () => {
             const config = new Config({ CONFIG_PATH: cfgPath, SEARCH_RERANK_ENABLED: 'false' });
             config.updateSettings({ search: { rerankEnabled: true } });
             expect(config.search.rerankEnabled).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('Config vision group', () => {
+    it('uses vision defaults when no config.json and no env overrides are present', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        expect(config.vision.api).toBe('ollama');
+        expect(config.vision.model).toBe('');
+        expect(config.vision.statusPollIntervalSec).toBe(30);
+        expect(config.vision.analyzeImages).toBe(false);
+        expect(config.vision.analysisConcurrency).toBe(1);
+        expect(config.vision.analysisPollIntervalSec).toBe(10);
+        expect(config.vision.analysisMaxRetries).toBe(3);
+        expect(config.vision.analysisRetryDelaySec).toBe(10);
+        expect(config.vision.analysisTimeoutSec).toBe(120);
+        expect(config.vision.analysisTemperature).toBe(0);
+        expect(config.vision.analysisMaxTokens).toBe(1024);
+        expect(config.vision.analysisMaxTokensDetailed).toBe(2048);
+        expect(config.vision.analysisMaxTokensExhaustive).toBe(4096);
+        expect(config.vision.analysisIncludeContext).toBe(true);
+        expect(config.vision.analysisMultipleTables).toBe(false);
+        expect(config.vision.analysisIndexTargets).toBe('both');
+        expect(config.vision.analysisMaxImageBytes).toBe(20);
+        expect(config.vision.resolveImageLinks).toBe(true);
+        expect(config.vision.maxImagesPerResult).toBe(3);
+        expect(config.vision.linkFallbackPages).toBe(1);
+        expect(typeof config.vision.analysisPrompt).toBe('string');
+        expect(config.vision.analysisPrompt.trim()).not.toBe('');
+    });
+
+    it('lets env vars override vision analysis values and locks them in the UI', () => {
+        const config = new Config({
+            CONFIG_PATH: missingPath(),
+            VISION_ANALYZE_IMAGES: 'true',
+            VISION_ANALYSIS_CONCURRENCY: '4',
+            VISION_ANALYSIS_TEMPERATURE: '0.5',
+            VISION_ANALYSIS_INDEX_TARGETS: 'table'
+        });
+        expect(config.vision.analyzeImages).toBe(true);
+        expect(config.vision.analysisConcurrency).toBe(4);
+        expect(config.vision.analysisTemperature).toBe(0.5);
+        expect(config.vision.analysisIndexTargets).toBe('table');
+        expect(config.getSettings().envLocked.vision.analyzeImages).toBe('VISION_ANALYZE_IMAGES');
+        expect(config.getSettings().envLocked.vision.analysisConcurrency).toBe('VISION_ANALYSIS_CONCURRENCY');
+        expect(config.getSettings().envLocked.vision.analysisTemperature).toBe('VISION_ANALYSIS_TEMPERATURE');
+        expect(config.getSettings().envLocked.vision.analysisIndexTargets).toBe('VISION_ANALYSIS_INDEX_TARGETS');
+    });
+
+    it('reads vision analysis values from a config.json file', () => {
+        const { dir, cfgPath } = withTempConfig({
+            vision: { analyzeImages: true, analysisIndexTargets: 'description' }
+        });
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            expect(config.vision.analyzeImages).toBe(true);
+            expect(config.vision.analysisIndexTargets).toBe('description');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('validateSettings accepts the vision defaults', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const errors = config.validateSettings(config.getSettings());
+        expect(errors.filter((e) => e.startsWith('vision.'))).toEqual([]);
+    });
+
+    it('validateSettings rejects non-boolean vision flags', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        for (const key of ['analyzeImages', 'analysisIncludeContext', 'analysisMultipleTables', 'resolveImageLinks']) {
+            expect(config.validateSettings({ ...base, vision: { ...base.vision, [key]: 'yes' } })
+                .some((e) => e.includes(`vision.${key}`))).toBe(true);
+        }
+    });
+
+    it('validateSettings rejects analysisConcurrency outside 1-16', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisConcurrency: 0 } })
+            .some((e) => e.includes('vision.analysisConcurrency'))).toBe(true);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisConcurrency: 17 } })
+            .some((e) => e.includes('vision.analysisConcurrency'))).toBe(true);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisConcurrency: 1.5 } })
+            .some((e) => e.includes('vision.analysisConcurrency'))).toBe(true);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisConcurrency: 8 } })
+            .some((e) => e.includes('vision.analysisConcurrency'))).toBe(false);
+    });
+
+    it('validateSettings rejects invalid analysis integers', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        const cases = [
+            ['analysisPollIntervalSec', 0],
+            ['analysisMaxRetries', -1],
+            ['analysisRetryDelaySec', -1],
+            ['analysisTimeoutSec', 0],
+            ['analysisMaxTokens', 0],
+            ['analysisMaxTokensDetailed', 0],
+            ['analysisMaxTokensExhaustive', 0],
+            ['analysisMaxImageBytes', 0],
+            ['maxImagesPerResult', -1],
+            ['linkFallbackPages', -1]
+        ];
+        for (const [key, value] of cases) {
+            expect(config.validateSettings({ ...base, vision: { ...base.vision, [key]: value } })
+                .some((e) => e.includes(`vision.${key}`))).toBe(true);
+        }
+    });
+
+    it('validateSettings rejects an out-of-range analysisTemperature', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisTemperature: -0.1 } })
+            .some((e) => e.includes('vision.analysisTemperature'))).toBe(true);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisTemperature: 2.1 } })
+            .some((e) => e.includes('vision.analysisTemperature'))).toBe(true);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisTemperature: 0 } })
+            .some((e) => e.includes('vision.analysisTemperature'))).toBe(false);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisTemperature: 2 } })
+            .some((e) => e.includes('vision.analysisTemperature'))).toBe(false);
+    });
+
+    it('validateSettings rejects an empty analysisPrompt', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisPrompt: '' } })
+            .some((e) => e.includes('vision.analysisPrompt'))).toBe(true);
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisPrompt: '   ' } })
+            .some((e) => e.includes('vision.analysisPrompt'))).toBe(true);
+    });
+
+    it('validateSettings rejects an unknown analysisIndexTargets', () => {
+        const config = new Config({ CONFIG_PATH: missingPath() });
+        const base = config.getSettings();
+        expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisIndexTargets: 'foo' } })
+            .some((e) => e.includes('vision.analysisIndexTargets'))).toBe(true);
+        for (const target of ['description', 'table', 'both']) {
+            expect(config.validateSettings({ ...base, vision: { ...base.vision, analysisIndexTargets: target } })
+                .some((e) => e.includes('vision.analysisIndexTargets'))).toBe(false);
+        }
+    });
+
+    it('updateSettings applies a valid vision patch and persists it', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            const result = config.updateSettings({ vision: { analyzeImages: true, analysisConcurrency: 2 } });
+            expect(result.applied).toContain('vision');
+            expect(config.vision.analyzeImages).toBe(true);
+            expect(config.vision.analysisConcurrency).toBe(2);
+            const written = JSON.parse(readFileSync(cfgPath, 'utf8'));
+            expect(written.vision.analyzeImages).toBe(true);
+            expect(written.vision.analysisConcurrency).toBe(2);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('updateSettings rejects an invalid vision patch', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath });
+            expect(() => config.updateSettings({ vision: { analysisConcurrency: 0 } })).toThrow();
+            expect(config.vision.analysisConcurrency).toBe(1);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('updateSettings ignores env-locked vision keys', () => {
+        const { dir, cfgPath } = withTempConfig();
+        try {
+            const config = new Config({ CONFIG_PATH: cfgPath, VISION_ANALYZE_IMAGES: 'true' });
+            config.updateSettings({ vision: { analyzeImages: false } });
+            expect(config.vision.analyzeImages).toBe(true);
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

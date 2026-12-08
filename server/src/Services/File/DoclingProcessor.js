@@ -3,6 +3,7 @@ import { stat, readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { FileProcessor } from './FileProcessor.js';
 import { normalizeUrl } from '../../Utils/url.js';
+import { extractReferencedImageIds } from '../Image/ImageLinker.js';
 
 /**
  * MIME-Typ → Dateierweiterung (sonst `bin`).
@@ -59,6 +60,14 @@ function classifyDoclingError(err) {
  *   Result; dieselbe `{ chunks, document }`-Shape; 4xx → noRetry (siehe chunkAsync)
  * - Bild-Extraktion ist optional (ImageStore injiziert + `docling.extractImages !== false`);
  *   `images.save()` wirft → Job-Retry (Qdrant ist zu diesem Zeitpunkt noch nicht angefasst)
+ * - Text-Chunks tragen `referenced_image_ids` (image_hash-Werte aus Bild-Referenzen im
+ *   Chunk-Text — Plan §6b.1): `knownNames` = echte Bild-Namen aus `ImageStore.list(path)`,
+ *   ohne ImageStore/Fehler greift das Default-Namesschema der Pipeline (`image_N.<ext>`).
+ *   Keine Referenz → leeres Array. Das Durchreichen nach Qdrant ist ein späterer Schritt.
+ * - Bild-Analyse-Enqueue (Opt-in `vision.analyzeImages`): `imageAnalysisService.enqueueImages(path)`
+ *   am ENDE des Success-Pfads, NACH `upsertBatch()` — Race-Schutz (Plan §2.1): ein schneller
+ *   Vision-Call darf keinen Qdrant-Punkt schreiben, den `deleteBySource` unmittelbar danach
+ *   wieder löscht. Best-Effort (Fehler → Log; der Sweep findet Bilder ohne Analyse-Zeile).
  */
 class DoclingProcessor extends FileProcessor {
     /**
@@ -67,10 +76,12 @@ class DoclingProcessor extends FileProcessor {
      * @param {object} params.store - FileStore (upsert)
      * @param {object} params.embeddings - EmbeddingsService (embed)
      * @param {object} params.qdrant - QdrantService (upsertBatch, deleteBySource)
-     * @param {object} [params.images] - ImageStore (save, deleteByFile) — optional, Bild-Extraktion
+     * @param {object} [params.images] - ImageStore (save, deleteByFile, list) — optional, Bild-Extraktion + knownNames
+     * @param {object} [params.imageAnalysisService] - ImageAnalysisService (enqueueImages) — optional, Bild-Analyse-Enqueue (Plan §2.1)
+     * @param {object} [params.imageLinker] - ImageLinker (extractReferencedImageIds) — optional; ohne Injektion greift der Standalone-Export
      * @param {Logger} [params.logger]
      */
-    constructor({ config, store, embeddings, qdrant, images, logger } = {}) {
+    constructor({ config, store, embeddings, qdrant, images, imageAnalysisService, imageLinker, logger } = {}) {
         super({ config, store, logger });
         if (!embeddings || typeof embeddings.embed !== 'function') {
             throw new Error('DoclingProcessor requires an embeddings service with an embed method');
@@ -88,6 +99,8 @@ class DoclingProcessor extends FileProcessor {
             images = undefined;
         }
         this.images = images;
+        this.imageAnalysisService = imageAnalysisService || null;
+        this.imageLinker = imageLinker || null;
     }
 
     /** Config wird pro Job gelesen → Änderungen wirken ohne Neustart. */
@@ -119,7 +132,7 @@ class DoclingProcessor extends FileProcessor {
         return { status: 'deleted', path: job.path, event: job.event, size: null, entry };
     }
 
-    /** create/modify: chunk → Orphan-Schutz → embed (pro Chunk) → ein upsertBatch → Store-Update. */
+    /** create/modify: chunk → Orphan-Schutz → embed (pro Chunk, mit referenced_image_ids) → ein upsertBatch → Store-Update → enqueueImages (Race-Schutz §2.1). */
     async processUpsert(job, signal, progress, { startedAt } = {}) {
         const t0 = Date.now();
         progress?.(`Starte Verarbeitung (${job.event})`);
@@ -211,6 +224,11 @@ class DoclingProcessor extends FileProcessor {
 
         await this.qdrant.deleteBySource(job.path);
 
+        // referenced_image_ids (Plan §6b.1): echte Bild-Namen aus dem ImageStore
+        // als knownNames (exakter Abgleich); ohne ImageStore/list-Fehler greift
+        // das Default-Namesschema der Pipeline (`image_N.<ext>`).
+        const knownImageNames = await this._knownImageNames(job.path);
+
         // Points sammeln (Embed pro Chunk, Fortschritt/Abbruch unverändert)
         const batchSize = this.doclingConfig.batchSize ?? 150;
         const points = [];
@@ -227,7 +245,8 @@ class DoclingProcessor extends FileProcessor {
                 headings: chunks[i].headings,
                 page_numbers: chunks[i].page_numbers,
                 chunk_index: chunks[i].chunk_index,
-                captions: chunks[i].captions
+                captions: chunks[i].captions,
+                referenced_image_ids: this._extractReferencedImageIds(chunks[i].text, job.path, knownImageNames)
             });
         }
 
@@ -265,9 +284,67 @@ class DoclingProcessor extends FileProcessor {
             imageCount,
             processingDurationMs: Date.now() - t0
         });
+
+        // Race-Schutz (Plan §2.1): enqueueImages erst NACH upsertBatch — ein
+        // schneller Vision-Call darf keinen Qdrant-Punkt schreiben, den
+        // deleteBySource unmittelbar danach wieder löscht. Best-Effort: Fehler
+        // werden geloggt (der Sweep findet Bilder ohne Analyse-Zeile nach).
+        if (this.config.vision?.analyzeImages === true &&
+            this.imageAnalysisService &&
+            typeof this.imageAnalysisService.enqueueImages === 'function') {
+            try {
+                await this.imageAnalysisService.enqueueImages(job.path);
+            } catch (err) {
+                this.logger.error(this.label, 'enqueueImages fehlgeschlagen — Bild-Analyse wird vom Sweep nachgeholt', { path: job.path, error: err.message });
+            }
+        }
+
         progress?.('Fertig');
         this.logger.log(this.label, 'File verarbeitet (Docling)', { path: job.path, event: job.event, size: stats.size, chunks: chunks.length, images: imageCount });
         return { status: 'done', path: job.path, event: job.event, size: stats.size, entry };
+    }
+
+    /**
+     * Echte Bild-Namen einer Datei (`ImageStore.list`) — `knownNames` für die
+     * Referenz-Extraktion (exakter Abgleich). Ohne ImageStore oder bei Fehler
+     * → `null` (Default-Namesschema der Pipeline `image_N.<ext>`).
+     * @param {string} path - relativer Dateipfad
+     * @returns {Promise<Set<string>|null>}
+     */
+    async _knownImageNames(path) {
+        if (!this.images || typeof this.images.list !== 'function') return null;
+        try {
+            const rows = await this.images.list(path);
+            const names = (Array.isArray(rows) ? rows : [])
+                .map((img) => img?.name)
+                .filter(Boolean);
+            return new Set(names);
+        } catch (err) {
+            this.logger.error(this.label, 'images.list fehlgeschlagen — Default-Namesschema für Referenz-Extraktion', { path, error: err.message });
+            return null;
+        }
+    }
+
+    /**
+     * Bild-Referenzen (image_hash-Werte) aus Chunk-Text extrahieren
+     * (Plan §6b.1). Präferiert den injizierten `imageLinker`; ohne Injektion
+     * greift der Standalone-Export. Fehler → leeres Array (Best-Effort: der
+     * Job darf nicht wegen Link-Metadaten fehlschlagen).
+     * @param {string} text - Chunk-Text (Markdown)
+     * @param {string} path - relativer Dateipfad
+     * @param {Set<string>|null} knownNames - echte Bild-Namen (oder null = Default-Schema)
+     * @returns {string[]} image_hash-Werte, dedupliziert, in Referenz-Reihenfolge
+     */
+    _extractReferencedImageIds(text, path, knownNames) {
+        try {
+            if (this.imageLinker && typeof this.imageLinker.extractReferencedImageIds === 'function') {
+                return this.imageLinker.extractReferencedImageIds(text, path, knownNames);
+            }
+            return extractReferencedImageIds(text, path, knownNames);
+        } catch (err) {
+            this.logger.error(this.label, 'Referenz-Extraktion fehlgeschlagen — referenced_image_ids leer', { path, error: err.message });
+            return [];
+        }
     }
 
     /**

@@ -5,9 +5,11 @@ import { SearchRouter } from './SearchRouter.js';
 import { HealthRouter } from './HealthRouter.js';
 import { SettingsRouter } from './SettingsRouter.js';
 import { FilesRouter } from './FilesRouter.js';
+import { ImagesRouter } from './ImagesRouter.js';
 import { LogsWebSocket } from '../WebSocket/LogsWebSocket.js';
 import { DashboardWebSocket } from '../WebSocket/DashboardWebSocket.js';
 import { FilesWebSocket } from '../WebSocket/FilesWebSocket.js';
+import { ImagesWebSocket } from '../WebSocket/ImagesWebSocket.js';
 import { DashboardService } from '../Services/DashboardService.js';
 import { FileService } from '../Services/FileService.js';
 import { McpSessionsService } from '../Services/MCP/McpSessionsService.js';
@@ -28,8 +30,11 @@ class Router {
      * @param {{chat?: LlmStatusService, vision?: LlmStatusService}} [llmStatus] - Chat/Vision Status-Polling
      * @param {ImageStore} [imageStore] - ImageStore (Bilder: DB + Disk)
      * @param {Logger} [logger] - Logger instance
+     * @param {ImageAnalysisService} [imageAnalysisService] - Bild-Analyse-Queue (an FileService/DoclingProcessor durchgereicht)
+     * @param {FileStore} [fileStore] - FileStore (geteilt mit ImageAnalysisService; sonst erzeugt FileService einen eigenen)
+     * @param {ImageAnalysisStore} [imageAnalysisStore] - ImageAnalysisStore (an ImagesRouter durchgereicht)
      */
-    constructor(config, search, httpServer, mcpService, logService, database, docling, llmStatus, imageStore, logger) {
+    constructor(config, search, httpServer, mcpService, logService, database, docling, llmStatus, imageStore, logger, imageAnalysisService = null, fileStore = null, imageAnalysisStore = null) {
         this.search = search;
         this.config = config;
         this.mcpService = mcpService;
@@ -40,6 +45,9 @@ class Router {
         this.chatStatus = llmStatus?.chat || null;
         this.visionStatus = llmStatus?.vision || null;
         this.imageStore = imageStore;
+        this.imageAnalysisService = imageAnalysisService;
+        this.fileStore = fileStore;
+        this.imageAnalysisStore = imageAnalysisStore;
         this.label = '[Router]';
         this.logger = logger || { log: () => {}, error: () => {} };
 
@@ -52,6 +60,7 @@ class Router {
         this.dashboardWs = null;
         this.fileService = null;
         this.filesWs = null;
+        this.imagesWs = null;
     }
 
     /**
@@ -93,6 +102,8 @@ class Router {
             qdrant: this.search?.qdrant,
             embeddings: this.search?.embeddings,
             images: this.imageStore,
+            store: this.fileStore,
+            imageAnalysisService: this.imageAnalysisService,
             logger: this.logger
         });
         this.filesWs = new FilesWebSocket(this.fileService, this.logger);
@@ -116,7 +127,19 @@ class Router {
         const filesRouter = new FilesRouter(this.fileService, this.logger);
         this.router.use('/', filesRouter.router);
 
-        // Zentrales Upgrade-Routing (/logs + /dashboard + /files).
+        //
+        // Images: Bild-Analyse-Liste/Detail/Re-Analyse + Queue-Steuerung + WebSocket (/images).
+        // Vor dem Frontend-Router (Catch-all) registriert.
+        this.imagesWs = new ImagesWebSocket(this.imageAnalysisService, this.logger);
+        const imagesRouter = new ImagesRouter({
+            imageAnalysisService: this.imageAnalysisService,
+            imageAnalysisStore: this.imageAnalysisStore,
+            imageStore: this.imageStore,
+            logger: this.logger
+        });
+        this.router.use('/', imagesRouter.router);
+
+        // Zentrales Upgrade-Routing (/logs + /dashboard + /files + /images).
         this.setupUpgradeRouting();
 
         //
@@ -124,13 +147,16 @@ class Router {
         await frontendRouter.init();
         this.router.use('/', frontendRouter.router);
 
-        // Start: Session-Sweep + Docling-Poll + Dashboard-Refresh + Files (Watcher + Initial-Scan).
+        // Start: Session-Sweep + Docling-Poll + Dashboard-Refresh + Files (Watcher + Initial-Scan)
+        // + Bild-Analyse-Queue (Sweep-Timer + sofortiger Dispatch; DB-Connect-Race
+        // heilt der Sweep-Timer selbst — Muster fileService.start()).
         this.mcpSessions.start();
         this.docling?.start();
         this.chatStatus?.start();
         this.visionStatus?.start();
         this.dashboardService.start();
         this.fileService.start();
+        this.imageAnalysisService?.start();
     }
 
     /**
@@ -174,6 +200,10 @@ class Router {
             } else if (pathname === '/files') {
                 this.filesWs.wss.handleUpgrade(request, socket, head, (ws) => {
                     this.filesWs.wss.emit('connection', ws, request);
+                });
+            } else if (pathname === '/images') {
+                this.imagesWs.wss.handleUpgrade(request, socket, head, (ws) => {
+                    this.imagesWs.wss.emit('connection', ws, request);
                 });
             }
             // Alle anderen Upgrades (Vite HMR mit ?token=…) übernimmt Vites

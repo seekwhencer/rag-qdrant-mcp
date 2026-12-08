@@ -17,8 +17,12 @@ export class Server {
      * @param {Logger} [logger] - Logger instance
      * @param {DoclingService} [docling] - Docling service
      * @param {{chat?: LlmStatusService, vision?: LlmStatusService}} [llmStatus] - Chat/Vision Status-Polling
+     * @param {ImageAnalysisService} [imageAnalysisService] - Bild-Analyse-Queue (start/stop + Durchreichen an Router/FileService)
+     * @param {FileStore} [fileStore] - FileStore (geteilt mit ImageAnalysisService; an Router/FileService durchgereicht)
+     * @param {ImageStore} [imageStore] - ImageStore (von index.js erzeugt und geteilt; sonst hier erzeugt)
+     * @param {ImageAnalysisStore} [imageAnalysisStore] - ImageAnalysisStore (von index.js erzeugt und geteilt; an McpService/Router durchgereicht)
      */
-    constructor(config, search, database, logger, docling, llmStatus) {
+    constructor(config, search, database, logger, docling, llmStatus, imageAnalysisService = null, fileStore = null, imageStore = null, imageAnalysisStore = null) {
         this.config = config;
         this.search = search;
         this.database = database;
@@ -26,7 +30,10 @@ export class Server {
         this.llmStatus = llmStatus;
         this.label = '[Server]';
         this.logger = logger || { log: () => {}, error: () => {} };
-        this.imageStore = new ImageStore({ db: this.database, config: this.config, logger: this.logger });
+        this.imageStore = imageStore || new ImageStore({ db: this.database, config: this.config, logger: this.logger });
+        this.imageAnalysisService = imageAnalysisService;
+        this.fileStore = fileStore;
+        this.imageAnalysisStore = imageAnalysisStore;
 
         // Log-Buffer + Live-Stream: Logger pusht jede Zeile hier rein.
         this.logService = new LogService(this.logger);
@@ -48,7 +55,7 @@ export class Server {
         });
 
         // MCP service
-        this.mcpService = new McpService({ search: this.search, images: this.imageStore, logger: this.logger, config: this.config });
+        this.mcpService = new McpService({ search: this.search, images: this.imageStore, imageAnalysisStore: this.imageAnalysisStore, logger: this.logger, config: this.config });
     }
 
     /**
@@ -65,7 +72,7 @@ export class Server {
         }
 
         // append the routes
-        this.router = new Router(this.config, this.search, this.httpServer, this.mcpService, this.logService, this.database, this.docling, this.llmStatus, this.imageStore, this.logger);
+        this.router = new Router(this.config, this.search, this.httpServer, this.mcpService, this.logService, this.database, this.docling, this.llmStatus, this.imageStore, this.logger, this.imageAnalysisService, this.fileStore, this.imageAnalysisStore);
         await this.router.define();
         this.app.use(this.router.router);
 
@@ -99,6 +106,7 @@ export class Server {
             this.llmStatus?.vision?.stop(); // Vision-Status-Poll stoppen
             this.search?.qdrant?.stop(); // Reconnect-Loop stoppen
             this.router?.filesWs?.close();
+            await this.imageAnalysisService?.stop(); // Worker abbrechen + Timer räumen (VOR DB-Close)
             await this.router?.fileService?.stop();
             this.router?.mcpSessions?.stop();
             this.logService.stop();      // Listener entfernen

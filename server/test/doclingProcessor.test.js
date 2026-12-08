@@ -7,6 +7,8 @@ const axiosMock = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 vi.mock('axios', () => ({ default: axiosMock }));
 
 import { DoclingProcessor } from '../src/Services/File/DoclingProcessor.js';
+import { ImageLinker } from '../src/Services/Image/ImageLinker.js';
+import { ImageStore } from '../src/Models/ImageStore.js';
 
 const dirs = [];
 
@@ -127,12 +129,14 @@ describe('DoclingProcessor', () => {
         expect(batch[0]).toEqual({
             vector: [0.1, 0.2],
             text: 'chunk1', path: 'a.pdf', source: 'a.pdf',
-            headings: ['H1'], page_numbers: [1], chunk_index: 0, captions: []
+            headings: ['H1'], page_numbers: [1], chunk_index: 0, captions: [],
+            referenced_image_ids: []
         });
         expect(batch[1]).toEqual({
             vector: [0.1, 0.2],
             text: 'chunk2', path: 'a.pdf', source: 'a.pdf',
-            headings: ['H2'], page_numbers: [2], chunk_index: 1, captions: ['c']
+            headings: ['H2'], page_numbers: [2], chunk_index: 1, captions: ['c'],
+            referenced_image_ids: []
         });
         const entry = await store.get('a.pdf');
         expect(entry.status).toBe('done');
@@ -730,6 +734,173 @@ describe('DoclingProcessor', () => {
         expect(qdrant.deleteBySource).toHaveBeenCalledTimes(1);
         expect(qdrant.upsertBatch).toHaveBeenCalledTimes(1);
         expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    describe('Bild-Analyse-Integration (Schritt 4)', () => {
+        function makeFakeImageAnalysis() {
+            return { enqueueImages: vi.fn().mockResolvedValue(0) };
+        }
+
+        function makeFakeImagesWithList(names) {
+            return {
+                save: vi.fn().mockResolvedValue(undefined),
+                deleteByFile: vi.fn().mockResolvedValue(undefined),
+                list: vi.fn().mockResolvedValue(names.map((name) => ({ name })))
+            };
+        }
+
+        function makeRealLinker() {
+            return new ImageLinker({ config: { vision: {} }, qdrant: {} });
+        }
+
+        it('analyzeImages=true: enqueueImages wird NACH upsertBatch aufgerufen (Race-Schutz §2.1, nicht nach images.save())', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            config.vision = { analyzeImages: true };
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: {
+                chunks: [{ text: 'chunk1', headings: [], page_numbers: [1], chunk_index: 0, captions: [] }],
+                documents: [{ content: { json_content: { pictures: [makePicture()] } } }]
+            } });
+
+            const images = makeFakeImages();
+            const imageAnalysisService = makeFakeImageAnalysis();
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images, imageAnalysisService });
+            const result = await processor.process(makeJob('a.pdf', 'create'));
+
+            expect(result.status).toBe('done');
+            expect(imageAnalysisService.enqueueImages).toHaveBeenCalledTimes(1);
+            expect(imageAnalysisService.enqueueImages).toHaveBeenCalledWith('a.pdf');
+            const saveOrder = images.save.mock.invocationCallOrder[0];
+            const upsertOrder = qdrant.upsertBatch.mock.invocationCallOrder[0];
+            const enqueueOrder = imageAnalysisService.enqueueImages.mock.invocationCallOrder[0];
+            expect(upsertOrder).toBeGreaterThan(saveOrder);
+            expect(enqueueOrder).toBeGreaterThan(upsertOrder);
+        });
+
+        it('analyzeImages=false: enqueueImages wird nicht aufgerufen', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            config.vision = { analyzeImages: false };
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [{ text: 'chunk1' }] } });
+
+            const imageAnalysisService = makeFakeImageAnalysis();
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, imageAnalysisService });
+            const result = await processor.process(makeJob('a.pdf', 'create'));
+
+            expect(result.status).toBe('done');
+            expect(imageAnalysisService.enqueueImages).not.toHaveBeenCalled();
+        });
+
+        it('ohne vision-Config: enqueueImages wird nicht aufgerufen', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [{ text: 'chunk1' }] } });
+
+            const imageAnalysisService = makeFakeImageAnalysis();
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, imageAnalysisService });
+            const result = await processor.process(makeJob('a.pdf', 'create'));
+
+            expect(result.status).toBe('done');
+            expect(imageAnalysisService.enqueueImages).not.toHaveBeenCalled();
+        });
+
+        it('upsertBatch-Fehler: enqueueImages wird nicht aufgerufen (Fehler-Pfad)', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            config.vision = { analyzeImages: true };
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [{ text: 'chunk1' }] } });
+            qdrant.upsertBatch.mockRejectedValue(new Error('qdrant down'));
+
+            const imageAnalysisService = makeFakeImageAnalysis();
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, imageAnalysisService });
+            await expect(processor.process(makeJob('a.pdf', 'create'))).rejects.toThrow('qdrant down');
+
+            expect(imageAnalysisService.enqueueImages).not.toHaveBeenCalled();
+        });
+
+        it('enqueueImages-Fehler: Job bleibt done (Best-Effort, geloggt)', async () => {
+            const { dir, config, store, embeddings, qdrant, logger } = makeEnv();
+            config.vision = { analyzeImages: true };
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [{ text: 'chunk1' }] } });
+
+            const imageAnalysisService = makeFakeImageAnalysis();
+            imageAnalysisService.enqueueImages.mockRejectedValue(new Error('db down'));
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, imageAnalysisService, logger });
+            const result = await processor.process(makeJob('a.pdf', 'create'));
+
+            expect(result.status).toBe('done');
+            expect(logger.error).toHaveBeenCalledWith('[DoclingProcessor]', 'enqueueImages fehlgeschlagen — Bild-Analyse wird vom Sweep nachgeholt', { path: 'a.pdf', error: 'db down' });
+        });
+
+        it('referenced_image_ids: Markdown-Image + IMAGE_REF-Anker → Hashes im Payload, ohne Referenz leeres Array', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [
+                { text: 'Siehe ![Diagramm](bilder/image_1.png) und [IMAGE_REF: image_2.png]', headings: [], page_numbers: [1], chunk_index: 0, captions: [] },
+                { text: 'Normaler Text ohne Referenz', headings: [], page_numbers: [2], chunk_index: 1, captions: [] }
+            ] } });
+
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, imageLinker: makeRealLinker() });
+            await processor.process(makeJob('a.pdf', 'create'));
+
+            const [batch] = qdrant.upsertBatch.mock.calls[0];
+            expect(batch[0].referenced_image_ids).toEqual([
+                ImageStore.hashOf('a.pdf', 'image_1.png'),
+                ImageStore.hashOf('a.pdf', 'image_2.png')
+            ]);
+            expect(batch[1].referenced_image_ids).toEqual([]);
+        });
+
+        it('referenced_image_ids: knownNames aus ImageStore.list (exakter Abgleich, unbekannte Namen ignoriert)', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [
+                { text: 'Siehe ![a](image_1.png) und ![b](image_9.png)', headings: [], page_numbers: [1], chunk_index: 0, captions: [] }
+            ] } });
+
+            const images = makeFakeImagesWithList(['image_1.png', 'diagram.jpg']);
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images, imageLinker: makeRealLinker() });
+            await processor.process(makeJob('a.pdf', 'create'));
+
+            expect(images.list).toHaveBeenCalledWith('a.pdf');
+            const [batch] = qdrant.upsertBatch.mock.calls[0];
+            expect(batch[0].referenced_image_ids).toEqual([ImageStore.hashOf('a.pdf', 'image_1.png')]);
+        });
+
+        it('referenced_image_ids: images.list-Fehler → Default-Namesschema (image_N greift)', async () => {
+            const { dir, config, store, embeddings, qdrant, logger } = makeEnv();
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [
+                { text: 'Siehe ![a](image_1.png)', headings: [], page_numbers: [1], chunk_index: 0, captions: [] }
+            ] } });
+
+            const images = {
+                save: vi.fn().mockResolvedValue(undefined),
+                deleteByFile: vi.fn().mockResolvedValue(undefined),
+                list: vi.fn().mockRejectedValue(new Error('db down'))
+            };
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant, images, imageLinker: makeRealLinker(), logger });
+            await processor.process(makeJob('a.pdf', 'create'));
+
+            expect(logger.error).toHaveBeenCalledWith('[DoclingProcessor]', 'images.list fehlgeschlagen — Default-Namesschema für Referenz-Extraktion', { path: 'a.pdf', error: 'db down' });
+            const [batch] = qdrant.upsertBatch.mock.calls[0];
+            expect(batch[0].referenced_image_ids).toEqual([ImageStore.hashOf('a.pdf', 'image_1.png')]);
+        });
+
+        it('referenced_image_ids: ohne imageLinker-Injektion greift der Standalone-Export', async () => {
+            const { dir, config, store, embeddings, qdrant } = makeEnv();
+            writeFileSync(join(dir, 'a.pdf'), 'content');
+            axiosMock.post.mockResolvedValue({ data: { chunks: [
+                { text: 'Siehe ![a](image_1.png)', headings: [], page_numbers: [1], chunk_index: 0, captions: [] }
+            ] } });
+
+            const processor = new DoclingProcessor({ config, store, embeddings, qdrant });
+            await processor.process(makeJob('a.pdf', 'create'));
+
+            const [batch] = qdrant.upsertBatch.mock.calls[0];
+            expect(batch[0].referenced_image_ids).toEqual([ImageStore.hashOf('a.pdf', 'image_1.png')]);
+        });
     });
 });
 

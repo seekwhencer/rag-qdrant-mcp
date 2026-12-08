@@ -2,6 +2,7 @@
   "nav": {
     "dashboard": "Dashboard",
     "files": "Files",
+    "images": "Images",
     "settings": "Settings",
     "logs": "Logs",
     "about": "About"
@@ -214,6 +215,122 @@
       }
     }
   },
+  "images": {
+    "title": "Images",
+    "subtitle": "LLM image analysis",
+    "live": "Live",
+    "offline": "Offline",
+    "updated": "Updated",
+    "loading": "Loading…",
+    "error": "Connection to images stream failed.",
+    "retry": "Try again",
+    "pageSize": {
+      "label": "Per page",
+      "all": "All"
+    },
+    "stats": {
+      "pending": "Pending",
+      "processing": "Processing",
+      "done": "Done",
+      "error": "Error",
+      "images": "Images",
+      "tables": "Tables"
+    },
+    "queue": {
+      "title": "Analysis queue",
+      "file": "File",
+      "image": "Image",
+      "page": "Page",
+      "status": "Status",
+      "retries": "Retries",
+      "error": "Error",
+      "enqueuedAt": "Enqueued",
+      "actions": "Actions",
+      "pause": "Pause",
+      "resume": "Resume",
+      "retryErrored": "Retry errors"
+    },
+    "list": {
+      "title": "Analyses",
+      "file": "File",
+      "image": "Image",
+      "page": "Page",
+      "status": "Status",
+      "table": "Table",
+      "tableBadge": "Table",
+      "description": "Description",
+      "updatedAt": "Updated"
+    },
+    "detail": {
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "loading": "Loading…",
+      "loadError": "Analysis details could not be loaded.",
+      "description": "Description",
+      "table": "Table",
+      "model": "Model",
+      "error": "Error",
+      "retries": "Retries",
+      "retryAt": "Next attempt",
+      "indexedAt": "Indexed",
+      "createdAt": "Created",
+      "updatedAt": "Updated"
+    },
+    "status": {
+      "pending": "Pending",
+      "processing": "Processing",
+      "done": "Done",
+      "error": "Error",
+      "skipped": "Skipped"
+    },
+    "empty": {
+      "queue": "No active analysis jobs.",
+      "list": "No image analyses yet."
+    },
+    "actions": {
+      "reanalyze": "Re-analyze"
+    },
+    "detailLevel": {
+      "label": "Detail level",
+      "hint": "Detail level for re-analysis: more detailed image description (more tokens)",
+      "standard": "Standard",
+      "detailed": "Detailed",
+      "exhaustive": "Maximum"
+    },
+    "filter": {
+      "q": "Keyword",
+      "qPlaceholder": "Search path or image…",
+      "clear": "Clear",
+      "reset": "Reset filters",
+      "isTable": {
+        "all": "All",
+        "yes": "Tables only",
+        "no": "Without tables"
+      }
+    },
+    "view": {
+      "label": "View",
+      "list": "List",
+      "gallery": "Gallery"
+    },
+    "gallery": {
+      "sort": "Sort"
+    },
+    "sort": {
+      "asc": "Sort ascending",
+      "desc": "Sort descending"
+    },
+    "lightbox": {
+      "open": "Open image",
+      "close": "Close",
+      "prev": "Previous image",
+      "next": "Next image",
+      "loading": "Loading image…",
+      "error": "Image could not be loaded.",
+      "showTable": "Show table",
+      "showImage": "Show image"
+    }
+  },
   "pages": {
     "logs": {
       "title": "Logs",
@@ -350,7 +467,44 @@
       "key": "API key",
       "keyHint": "Leave empty = unchanged. Sent as `Authorization: Bearer <key>`. Env `CHAT_KEY`/`VISION_KEY` takes precedence.",
       "statusPollIntervalSec": "Status poll interval (sec)",
-      "statusPollIntervalSecHint": "How often the chat/vision endpoint is polled for status (dashboard)."
+      "statusPollIntervalSecHint": "How often the chat/vision endpoint is polled for status (dashboard).",
+      "analyzeImages": "Image analysis",
+      "analyzeImagesHint": "Automatically analyze extracted images with the vision model (description + table extraction). Opt-in.",
+      "analysisConcurrency": "Parallel analyses",
+      "analysisConcurrencyHint": "Max concurrent vision calls (1–16).",
+      "analysisPollIntervalSec": "Sweep interval (sec)",
+      "analysisPollIntervalSecHint": "How often the queue is checked for new or stuck analyses.",
+      "analysisMaxRetries": "Max retries",
+      "analysisMaxRetriesHint": "Retry attempts per image before it is marked as error.",
+      "analysisRetryDelaySec": "Retry delay (sec)",
+      "analysisRetryDelaySecHint": "Wait time between retry attempts.",
+      "analysisTimeoutSec": "Timeout per call (sec)",
+      "analysisTimeoutSecHint": "Max runtime per vision call.",
+      "analysisPrompt": "Analysis prompt",
+      "analysisPromptHint": "Prompt for the image analysis (override of the default prompt).",
+      "analysisTemperature": "Temperature",
+      "analysisTemperatureHint": "Sampling temperature per vision call (0–2, 0 = deterministic).",
+      "maxTokensGroup": "Max tokens per detail level",
+      "analysisMaxTokens": "Standard",
+      "analysisMaxTokensHint": "Upper limit for the response length per image (detail level: Standard).",
+      "analysisMaxTokensDetailed": "Detailed",
+      "analysisMaxTokensDetailedHint": "Upper limit for the response length per image (detail level: Detailed).",
+      "analysisMaxTokensExhaustive": "Maximum",
+      "analysisMaxTokensExhaustiveHint": "Upper limit for the response length per image (detail level: Maximum).",
+      "analysisIncludeContext": "Include file context",
+      "analysisIncludeContextHint": "Include file path, page and caption in the prompt.",
+      "analysisIndexTargets": "Qdrant index targets",
+      "analysisIndexTargetsHint": "What gets indexed in Qdrant: description, table or both.",
+      "analysisMaxImageBytes": "Max image size (MB)",
+      "analysisMaxImageBytesHint": "Images above this limit are skipped.",
+      "analysisMultipleTables": "Multiple tables",
+      "analysisMultipleTablesHint": "Extract multiple tables per image (tables[] array) instead of only the dominant one.",
+      "resolveImageLinks": "Resolve image links",
+      "resolveImageLinksHint": "Enrich text hits with image context and image hits with text context (at retrieval time).",
+      "maxImagesPerResult": "Max images per result",
+      "maxImagesPerResultHint": "Token budget: how many images per search result are sent as real image payloads.",
+      "linkFallbackPages": "Fallback page radius",
+      "linkFallbackPagesHint": "±N pages for the text-to-image link fallback."
     },
     "mcp": {
       "title": "MCP",
@@ -498,7 +652,7 @@
         },
         {
           "title": "MCP Server",
-          "desc": "Exposed over Streamable HTTP (/mcp): ask, search, get_collections, list_images and get_image tools plus prompts for AI assistants."
+          "desc": "Exposed over Streamable HTTP (/mcp): ask, search, get_collections, list_images, get_image and get_image_analysis tools plus prompts for AI assistants."
         },
         {
           "title": "File Pipeline",

@@ -143,6 +143,22 @@ passed via `compose.yml` using a `.env` file:
 | `VISION_KEY`       | Bearer token sent as `Authorization: Bearer <key>` with vision requests (e.g. Unsloth). Persisted to `config.json`, masked in the UI |
 | `CHAT_STATUS_POLL_INTERVAL_SEC` | How often the chat endpoint is polled for status, in seconds (default: `30`; shown live on the dashboard) |
 | `VISION_STATUS_POLL_INTERVAL_SEC` | How often the vision endpoint is polled for status, in seconds (default: `30`; shown live on the dashboard) |
+| `VISION_ANALYZE_IMAGES`      | Enable LLM image analysis of extracted images (`true`/`false`, default: `false`; see [Image Analysis](#image-analysis-llm)) |
+| `VISION_ANALYSIS_CONCURRENCY` | Parallel image analyses (integer 1–16, default: `1`)                                                    |
+| `VISION_ANALYSIS_POLL_INTERVAL_SEC` | Image queue sweep interval, in seconds (default: `10`)                                            |
+| `VISION_ANALYSIS_MAX_RETRIES` | Retries per image before the row is marked `error` (default: `3`)                                       |
+| `VISION_ANALYSIS_RETRY_DELAY_SEC` | Backoff between retries, in seconds (default: `10`)                                                 |
+| `VISION_ANALYSIS_TIMEOUT_SEC` | Timeout per vision request, in seconds (default: `120`)                                                 |
+| `VISION_ANALYSIS_MAX_TOKENS`  | Max. tokens per vision response (default: `1024`)                                                       |
+| `VISION_ANALYSIS_TEMPERATURE` | Sampling temperature for the analysis (0–2, default: `0`)                                                |
+| `VISION_ANALYSIS_INCLUDE_CONTEXT` | Include file/page/caption context in the analysis prompt (`true`/`false`, default: `true`)          |
+| `VISION_ANALYSIS_MULTIPLE_TABLES` | Ask for multiple tables per image (`true`/`false`, default: `false`)                                |
+| `VISION_ANALYSIS_INDEX_TARGETS` | What gets indexed in Qdrant: `description`, `table` or `both` (default: `both`)                       |
+| `VISION_ANALYSIS_MAX_IMAGE_BYTES` | Skip images larger than this size, in MB (default: `20`)                                              |
+| `VISION_ANALYSIS_PROMPT`      | Custom analysis prompt (default: built-in prompt with `{path}`/`{page}`/`{caption}` placeholders)      |
+| `VISION_RESOLVE_IMAGE_LINKS`  | Resolve image↔text links at retrieval time (`true`/`false`, default: `true`)                           |
+| `VISION_MAX_IMAGES_PER_RESULT` | Images embedded per search result (default: `3`)                                                       |
+| `VISION_LINK_FALLBACK_PAGES`  | Page neighborhood used for the link fallback (default: `1`)                                             |
 | `SEARCH_RERANK_ENABLED` | Heuristic reranking of retrieved chunks (`true`/`false`, default: `true`; see [Search](#search-rerank--citations)) |
 | `SEARCH_RERANK_BOOST`   | Score boost per keyword hit in headings/captions (default: `0.05`)                                          |
 | `SEARCH_CITATION_ENABLED` | Append a source list to RAG answers (`true`/`false`, default: `true`)                                     |
@@ -296,6 +312,42 @@ never by path. They are available through:
 
 Deleting a file removes its images from disk and database.
 
+### Image Analysis (LLM)
+
+When `vision.analyzeImages` is enabled (default: `false`; Settings UI:
+**Settings → Vision**), every extracted image is analyzed asynchronously by the
+vision LLM in a dedicated queue stage — the analysis never blocks docling
+processing:
+
+1. After a file is processed, its images are enqueued in the analysis queue
+   (table `image_analyses`; state-based: `pending` → `processing` →
+   `done`/`error`/`skipped`).
+2. The vision model receives the image plus file/page/caption context and must
+   answer with strict JSON: a `description` and, optionally, a structured
+   `table` (`title`/`headers`/`rows`). Invalid JSON is retried once, then falls
+   back to the raw response text.
+3. Results are dual-stored: the description (and the rendered table markdown,
+   per `analysisIndexTargets`) becomes a Qdrant chunk (`kind: image_description`
+   / `image_table`, addressed by `image_hash`); the structured table is
+   persisted in MariaDB (`table_json`) and rendered in the UI.
+4. Text chunks that reference an image carry `referenced_image_ids` in their
+   Qdrant payload; image chunks carry the resolved `linked_text_ids` (direct
+   references first, falling back to the page neighborhood).
+
+Queue behavior: dispatch with `analysisConcurrency` workers, retry with backoff
+(`analysisMaxRetries` × `analysisRetryDelaySec`), and a periodic sweep that also
+re-indexes `done` rows whose Qdrant points are missing. Images are marked
+`skipped` (no retry, no sweep interference) when no vision endpoint is
+configured. Pause/resume/retry-errored are available via the REST API and the
+Images page.
+
+The **Images page** (`/images`, nav: "Bilder") shows live queue stats, the
+analysis queue and a filterable/sortable list of all analyses — expand a row for
+the description and the rendered table. Re-analysis is triggered per image or
+per file. Live updates arrive over the `/images` WebSocket endpoint.
+
+Deleting a file removes its analyses (FK cascade) and their Qdrant points.
+
 ## Search (Rerank + Citations)
 
 On top of the vector search, the RAG pipeline applies two optional, config-driven
@@ -316,8 +368,9 @@ filters: `source` (file path), `heading`, and `page`.
 ## Database (MariaDB)
 
 MariaDB is the **required** store backend for the file metadata (table `files`),
-the persistent processing queue (table `file_queue`) and the extracted image
-metadata (table `file_images`).
+the persistent processing queue (table `file_queue`), the extracted image
+metadata (table `file_images`) and the LLM image analysis queue (table
+`image_analyses`, see [Image Analysis](#image-analysis-llm)).
 There is **no JSON fallback** and **no driver switch** — if the database is not
 reachable, the file service stays in its reconnect loop (backoff `DB_RETRY_DELAY_SEC`,
 max `DB_MAX_RETRIES`; `0` = unlimited) and the snapshot reports
@@ -404,6 +457,7 @@ UI editor.
 | `get_collections` | Lists all Qdrant collections with name, point count and vector distance. No arguments.                  |
 | `list_images`     | Lists the images extracted from a file (hash, page, caption, size). Takes a `source` (file path) argument. |
 | `get_image`       | Returns one extracted image as an image resource (visible to vision models). Takes a `hash` argument (from `list_images`). |
+| `get_image_analysis` | Returns the LLM image analysis for an image: description, structured table (if any) and linked text chunks. Takes a `hash` argument (from `list_images`). |
 
 ### Prompts
 
@@ -500,26 +554,31 @@ node index.js
 
 #### Screenshots
 
-| Page               | Light                                                                                     | Dark                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Dashboard          | ![Dashboard (light)](.docs/screenshots/dashboard-light.png)                              | ![Dashboard (dark)](.docs/screenshots/dashboard-dark.png)                               |
-| Files              | ![Files (light)](.docs/screenshots/files-light.png)                                      | ![Files (dark)](.docs/screenshots/files-dark.png)                                       |
-| Logs               | ![Logs (light)](.docs/screenshots/logs-light.png)                                        | ![Logs (dark)](.docs/screenshots/logs-dark.png)                                         |
-| Settings — Server  | ![Settings Server (light)](.docs/screenshots/settings-server-light.png)                  | ![Settings Server (dark)](.docs/screenshots/settings-server-dark.png)                   |
-| Settings — Files   | ![Settings Files (light)](.docs/screenshots/settings-storage-light.png)                  | ![Settings Files (dark)](.docs/screenshots/settings-storage-dark.png)                   |
-| Settings — Database| ![Settings Database (light)](.docs/screenshots/settings-database-light.png)               | ![Settings Database (dark)](.docs/screenshots/settings-database-dark.png)                   |
-| Settings — Qdrant  | ![Settings Qdrant (light)](.docs/screenshots/settings-qdrant-light.png)                  | ![Settings Qdrant (dark)](.docs/screenshots/settings-qdrant-dark.png)                   |
-| Settings — Docling | ![Settings Docling (light)](.docs/screenshots/settings-docling-light.png)                  | ![Settings Docling (dark)](.docs/screenshots/settings-docling-dark.png)                   |
-| Settings — Embeddings | ![Settings Embeddings (light)](.docs/screenshots/settings-embeddings-light.png)       | ![Settings Embeddings (dark)](.docs/screenshots/settings-embeddings-dark.png)           |
-| Settings — Chat    | ![Settings Chat (light)](.docs/screenshots/settings-chat-light.png)                      | ![Settings Chat (dark)](.docs/screenshots/settings-chat-dark.png)                       |
-| Settings — Vision  | ![Settings Chat (light)](.docs/screenshots/settings-vision-light.png)                    | ![Settings Vision (dark)](.docs/screenshots/settings-vision-dark.png)                       |
-| Settings — MCP     | ![Settings MCP (light)](.docs/screenshots/settings-mcp-light.png)                        | ![Settings MCP (dark)](.docs/screenshots/settings-mcp-dark.png)                         |
-|  — Instructions    | ![Settings MCP Instructions (light)](.docs/screenshots/settings-mcp-instructions-light.png) | ![Settings MCP Instructions (dark)](.docs/screenshots/settings-mcp-instructions-dark.png) |
-|  — Tools           | ![Settings MCP Tools (light)](.docs/screenshots/settings-mcp-tools-light.png)            | ![Settings MCP Tools (dark)](.docs/screenshots/settings-mcp-tools-dark.png)             |
-|  — Prompts         | ![Settings MCP Prompts (light)](.docs/screenshots/settings-mcp-prompts-light.png)        | ![Settings MCP Prompts (dark)](.docs/screenshots/settings-mcp-prompts-dark.png)         |
-| Settings — Search  | ![Settings Search (light)](.docs/screenshots/settings-search-light.png)                  | ![Settings Search (dark)](.docs/screenshots/settings-search-dark.png)                   |
-| Settings — UI      | ![Settings UI (light)](.docs/screenshots/settings-ui-light.png)                          | ![Settings UI (dark)](.docs/screenshots/settings-ui-dark.png)                           |
-| About              | ![About (light)](.docs/screenshots/about-light.png)                                      | ![About (dark)](.docs/screenshots/about-dark.png)                                       |
+| Page                      | Light                                                                                       | Dark                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Dashboard                 | ![Dashboard (light)](.docs/screenshots/dashboard-light.png)                                 | ![Dashboard (dark)](.docs/screenshots/dashboard-dark.png)                                 |
+| Files                     | ![Files (light)](.docs/screenshots/files-light.png)                                         | ![Files (dark)](.docs/screenshots/files-dark.png)                                         |
+| Images — Search           | ![Images search (light)](.docs/screenshots/images-search-light.png)                         | ![Images search (dark)](.docs/screenshots/images-search-dark.png)                         |
+| Images — Tables only      | ![Images tables only (light)](.docs/screenshots/images-search-tables-light.png)             | ![Images tables only (dark)](.docs/screenshots/images-search-tables-dark.png)             |
+| Images — Hover            | ![Images hover (light)](.docs/screenshots/images-hover-light.png)                           | ![Images hover (dark)](.docs/screenshots/images-hover-dark.png)                           |
+| Images — Lightbox         | ![Images lightbox (light)](.docs/screenshots/images-lightbox-light.png)                     | ![Images lightbox (dark)](.docs/screenshots/images-lightbox-dark.png)                     |
+| Images — Lightbox — Table | ![Images lightbox table (light)](.docs/screenshots/images-lightbox-table-light.png)         | ![Images lightbox table (dark)](.docs/screenshots/images-lightbox-table-dark.png)         |
+| Logs                      | ![Logs (light)](.docs/screenshots/logs-light.png)                                           | ![Logs (dark)](.docs/screenshots/logs-dark.png)                                           |
+| Settings — Server         | ![Settings Server (light)](.docs/screenshots/settings-server-light.png)                     | ![Settings Server (dark)](.docs/screenshots/settings-server-dark.png)                     |
+| Settings — Files          | ![Settings Files (light)](.docs/screenshots/settings-storage-light.png)                     | ![Settings Files (dark)](.docs/screenshots/settings-storage-dark.png)                     |
+| Settings — Database       | ![Settings Database (light)](.docs/screenshots/settings-database-light.png)                 | ![Settings Database (dark)](.docs/screenshots/settings-database-dark.png)                 |
+| Settings — Qdrant         | ![Settings Qdrant (light)](.docs/screenshots/settings-qdrant-light.png)                     | ![Settings Qdrant (dark)](.docs/screenshots/settings-qdrant-dark.png)                     |
+| Settings — Docling        | ![Settings Docling (light)](.docs/screenshots/settings-docling-light.png)                   | ![Settings Docling (dark)](.docs/screenshots/settings-docling-dark.png)                   |
+| Settings — Embeddings     | ![Settings Embeddings (light)](.docs/screenshots/settings-embeddings-light.png)             | ![Settings Embeddings (dark)](.docs/screenshots/settings-embeddings-dark.png)             |
+| Settings — Chat           | ![Settings Chat (light)](.docs/screenshots/settings-chat-light.png)                         | ![Settings Chat (dark)](.docs/screenshots/settings-chat-dark.png)                         |
+| Settings — Vision         | ![Settings Chat (light)](.docs/screenshots/settings-vision-light.png)                       | ![Settings Vision (dark)](.docs/screenshots/settings-vision-dark.png)                     |
+| Settings — MCP            | ![Settings MCP (light)](.docs/screenshots/settings-mcp-light.png)                           | ![Settings MCP (dark)](.docs/screenshots/settings-mcp-dark.png)                           |
+| — Instructions            | ![Settings MCP Instructions (light)](.docs/screenshots/settings-mcp-instructions-light.png) | ![Settings MCP Instructions (dark)](.docs/screenshots/settings-mcp-instructions-dark.png) |
+| — Tools                   | ![Settings MCP Tools (light)](.docs/screenshots/settings-mcp-tools-light.png)               | ![Settings MCP Tools (dark)](.docs/screenshots/settings-mcp-tools-dark.png)               |
+| — Prompts                 | ![Settings MCP Prompts (light)](.docs/screenshots/settings-mcp-prompts-light.png)           | ![Settings MCP Prompts (dark)](.docs/screenshots/settings-mcp-prompts-dark.png)           |
+| Settings — Search         | ![Settings Search (light)](.docs/screenshots/settings-search-light.png)                     | ![Settings Search (dark)](.docs/screenshots/settings-search-dark.png)                     |
+| Settings — UI             | ![Settings UI (light)](.docs/screenshots/settings-ui-light.png)                             | ![Settings UI (dark)](.docs/screenshots/settings-ui-dark.png)                             |
+| About                     | ![About (light)](.docs/screenshots/about-light.png)                                         | ![About (dark)](.docs/screenshots/about-dark.png)                                         |
 
 #### Develop
 
@@ -595,4 +654,19 @@ fields are ignored (the environment variable always wins).
 The `/files` WebSocket endpoint pushes `snapshot` (on connect), `update` (slim
 snapshot on change), `file` (single-file upsert), `file:removed`, and `progress`
 (per-job progress line) events.
+
+### Images API
+
+| Endpoint | Description |
+| -------- | ----------- |
+| `GET /api/images/list` | Server-side paginated + sorted image analysis list. Query params: `page` (≥1), `pageSize` (`10`/`20`/`50`/`100`/`0`=all), `sort` (`updatedAt`/`status`/`path`/`page`/`imageName`), `dir` (`asc`/`desc`), plus optional filters `q` (keyword), `status` (comma-separated), `isTable` (`true`/`false`). |
+| `GET /api/images/detail?hash=…` | Full analysis row for one image (description, table JSON, linked text IDs, status, error). |
+| `POST /api/images/reanalyze` | Reset analyses to pending. Body: `{ "hash": "…" }` (single image) or `{ "path": "…" }` (all images of a file). |
+| `POST /api/images/queue/pause` | Pause the image analysis queue (running analyses finish). |
+| `POST /api/images/queue/resume` | Resume the image analysis queue. |
+| `POST /api/images/queue/retry-errored` | Reset all errored analyses to pending. |
+
+The `/images` WebSocket endpoint pushes `snapshot` (on connect), `update` (slim
+snapshot on change), `analysis` (single-row upsert on status change) and
+`analysis:removed` (row deleted, e.g. by file deletion) events.
 

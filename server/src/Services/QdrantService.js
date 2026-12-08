@@ -191,10 +191,67 @@ class QdrantService extends EventEmitter {
     }
 
     /**
+     * Baut den Payload eines Points aus Roh-Feldern. Die additiven Felder
+     * `kind`/`image_hash`/`referenced_image_ids`/`linked_text_ids` (Plan §7,
+     * Schritt 6) landen nur dann im Payload, wenn sie gesetzt sind —
+     * rückwärtskompatibel für Aufrufer, die sie nicht senden (Text-Chunks ohne
+     * `kind` bleiben gültig).
+     * @param {object} [p] - Roh-Felder des Points
+     * @param {string} [p.text] - Chunk-/Beschreibungstext
+     * @param {string} [p.path] - Alias für source
+     * @param {string} [p.source] - Dateipfad
+     * @param {string[]} [p.headings]
+     * @param {number[]} [p.page_numbers]
+     * @param {number|null} [p.chunk_index]
+     * @param {string[]} [p.captions]
+     * @param {string} [p.kind] - 'text' | 'image_description' | 'image_table'
+     * @param {string} [p.image_hash] - Verknüpfung zurück zum Bild
+     * @param {string[]} [p.referenced_image_ids] - Text-Chunks: referenzierte image_hash-Werte
+     * @param {string[]} [p.linked_text_ids] - Bild-Chunks: verknüpfte Text-Point-UUIDs
+     * @returns {object} Qdrant-Payload
+     */
+    _pointPayload(p = {}) {
+        const {
+            text = '',
+            path,
+            source = '',
+            headings = [],
+            page_numbers = [],
+            chunk_index = null,
+            captions = [],
+            kind = null,
+            image_hash = null,
+            referenced_image_ids = null,
+            linked_text_ids = null
+        } = p;
+
+        // path ist Alias für source (Kompatibilität mit searchAndReturnChunks)
+        const payloadPath = (path ?? source) || '';
+
+        const payload = {
+            text: text ?? '',
+            path: payloadPath,
+            source: String(source ?? '') || '',
+            headings: Array.isArray(headings) ? headings : [],
+            page_numbers: Array.isArray(page_numbers) ? page_numbers : [],
+            chunk_index: chunk_index ?? null,
+            captions: Array.isArray(captions) ? captions : []
+        };
+        if (kind !== null && kind !== undefined) payload.kind = kind;
+        if (image_hash !== null && image_hash !== undefined) payload.image_hash = image_hash;
+        if (Array.isArray(referenced_image_ids)) payload.referenced_image_ids = referenced_image_ids;
+        if (Array.isArray(linked_text_ids)) payload.linked_text_ids = linked_text_ids;
+        return payload;
+    }
+
+    /**
      * Upserts a single vector point with text payload into the collection.
      * Auto-creates the collection if it does not exist.
+     * Point-ID-Konvention (Idempotenz für Reindex-Pässe, Plan §4.1):
+     * sha256Hex(text + '\0' + source) → hashToUuid — gleicher Text ⇒ gleiche
+     * Point-ID ⇒ Upsert überschreibt statt zu duplizieren.
      * @param {number[]} vector - The embedding vector
-     * @param {{text: string, source?: string, headings?: string[], page_numbers?: number[], chunk_index?: number, captions?: string[]}} meta - Point metadata (path alias = source)
+     * @param {{text: string, source?: string, headings?: string[], page_numbers?: number[], chunk_index?: number, captions?: string[], kind?: string, image_hash?: string, referenced_image_ids?: string[], linked_text_ids?: string[]}} meta - Point metadata (path alias = source)
      * @returns {Promise<void>}
      */
     async upsert(vector, {
@@ -204,29 +261,34 @@ class QdrantService extends EventEmitter {
         headings = [],
         page_numbers = [],
         chunk_index = null,
-        captions = []
+        captions = [],
+        kind = null,
+        image_hash = null,
+        referenced_image_ids = null,
+        linked_text_ids = null
     } = {}) {
         const hex = sha256Hex(`${chunkText}\0${source}`);
         // Qdrant requires point IDs to be unsigned integers or UUIDs; a raw hex hash is neither.
         const id = hashToUuid(hex);
-
-        // path ist Alias für source (Kompatibilität mit searchAndReturnChunks)
-        const payloadPath = (path ?? source) || '';
 
         const payload = {
             points: [
                 {
                     id,
                     vector: vector,
-                    payload: {
+                    payload: this._pointPayload({
                         text: chunkText,
-                        path: payloadPath,
-                        source: String(source) || '',
-                        headings: Array.isArray(headings) ? headings : [],
-                        page_numbers: Array.isArray(page_numbers) ? page_numbers : [],
-                        chunk_index: chunk_index ?? null,
-                        captions: Array.isArray(captions) ? captions : []
-                    }
+                        path,
+                        source,
+                        headings,
+                        page_numbers,
+                        chunk_index,
+                        captions,
+                        kind,
+                        image_hash,
+                        referenced_image_ids,
+                        linked_text_ids
+                    })
                 }
             ]
         };
@@ -245,9 +307,14 @@ class QdrantService extends EventEmitter {
 
     /**
      * Upserts multiple points in a single call (one HTTP request per Datei,
-     * not one per chunk). Same ID convention as upsert(): sha256Hex(text + '\\0' + source) → hashToUuid.
+     * not one per chunk). Same ID convention as upsert(): sha256Hex(text + '\\0' + source) → hashToUuid
+     * — gleicher Text ⇒ gleiche Point-ID ⇒ Idempotenz für den Reindex-Pass
+     * (Upsert überschreibt statt zu duplizieren, Plan §4.1).
      * Auto-creates the collection if it does not exist (same as upsert).
-     * @param {Array<{vector: number[], text: string, path?: string, source?: string, headings?: string[], page_numbers?: number[], chunk_index?: number|null, captions?: string[]}>} points
+     * Die optionalen Felder `kind`/`image_hash`/`referenced_image_ids`/
+     * `linked_text_ids` werden additiv durchgereicht (nur wenn gesetzt —
+     * bestehende Aufrufer senden sie nicht, rückwärtskompatibel).
+     * @param {Array<{vector: number[], text: string, path?: string, source?: string, headings?: string[], page_numbers?: number[], chunk_index?: number|null, captions?: string[], kind?: string, image_hash?: string, referenced_image_ids?: string[], linked_text_ids?: string[]}>} points
      * @returns {Promise<void>}
      */
     async upsertBatch(points = []) {
@@ -256,19 +323,10 @@ class QdrantService extends EventEmitter {
             points: points.map((p) => {
                 const hex = sha256Hex(`${p.text}\0${p.source}`);
                 const id = hashToUuid(hex);
-                const payloadPath = (p.path ?? p.source) || '';
                 return {
                     id,
                     vector: p.vector,
-                    payload: {
-                        text: p.text ?? '',
-                        path: payloadPath,
-                        source: String(p.source ?? ''),
-                        headings: Array.isArray(p.headings) ? p.headings : [],
-                        page_numbers: Array.isArray(p.page_numbers) ? p.page_numbers : [],
-                        chunk_index: p.chunk_index ?? null,
-                        captions: Array.isArray(p.captions) ? p.captions : []
-                    }
+                    payload: this._pointPayload(p)
                 };
             })
         };

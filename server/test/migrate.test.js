@@ -84,11 +84,11 @@ describe('migrate()', () => {
         expect(ddlCalls).toHaveLength(1);
 
         const insertCalls = conn.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO schema_migrations'));
-        expect(insertCalls).toHaveLength(8); // 001_init.sql + 002_processing_times.sql + 003_drop_meta.sql + 004_file_queue.sql + 005_file_queue_file_id.sql + 006_file_images.sql + 007_file_images_file_id.sql + 008_files_hash.sql
+        expect(insertCalls).toHaveLength(9); // 001_init.sql + 002_processing_times.sql + 003_drop_meta.sql + 004_file_queue.sql + 005_file_queue_file_id.sql + 006_file_images.sql + 007_file_images_file_id.sql + 008_files_hash.sql + 009_image_analyses.sql
 
         // 2. Lauf: keine Transaktion für die Migrationen
-        expect(conn.beginTransaction).toHaveBeenCalledTimes(8);
-        expect(conn.commit).toHaveBeenCalledTimes(8);
+        expect(conn.beginTransaction).toHaveBeenCalledTimes(9);
+        expect(conn.commit).toHaveBeenCalledTimes(9);
         expect(conn.rollback).not.toHaveBeenCalled();
         expect(pool.applied).toContain('001_init.sql');
         expect(pool.applied).toContain('002_processing_times.sql');
@@ -98,6 +98,7 @@ describe('migrate()', () => {
         expect(pool.applied).toContain('006_file_images.sql');
         expect(pool.applied).toContain('007_file_images_file_id.sql');
         expect(pool.applied).toContain('008_files_hash.sql');
+        expect(pool.applied).toContain('009_image_analyses.sql');
     });
 
     it('applies migrations in lexicographic order (= version order)', async () => {
@@ -136,11 +137,12 @@ describe('migrate()', () => {
         expect(pool.applied).toContain('006_file_images.sql');
         expect(pool.applied).toContain('007_file_images_file_id.sql');
         expect(pool.applied).toContain('008_files_hash.sql');
+        expect(pool.applied).toContain('009_image_analyses.sql');
 
         // Transaktionsfluss: begin → DDL → INSERT → commit → release (pro Migration)
-        expect(conn.beginTransaction).toHaveBeenCalledTimes(8);
-        expect(conn.commit).toHaveBeenCalledTimes(8);
-        expect(conn.release).toHaveBeenCalledTimes(8);
+        expect(conn.beginTransaction).toHaveBeenCalledTimes(9);
+        expect(conn.commit).toHaveBeenCalledTimes(9);
+        expect(conn.release).toHaveBeenCalledTimes(9);
     });
 
     it('skips already-applied migrations and applies only the new one', async () => {

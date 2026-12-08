@@ -312,6 +312,85 @@ describe('Qdrant', () => {
         expect(payload.points[1].id).toBe(expectedId('first', 'a.md'));
         expect(payload.points[2].id).toBe(expectedId('second', 'b.md'));
     });
+
+    it('upsertBatch passes kind/image_hash/referenced_image_ids/linked_text_ids through additively', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([
+            {
+                vector: [0.1, 0.2],
+                text: 'Eine Tabelle',
+                source: 'a.md',
+                kind: 'image_table',
+                image_hash: 'abc123',
+                referenced_image_ids: [],
+                linked_text_ids: ['uuid-1', 'uuid-2']
+            }
+        ]);
+
+        const point = clientMock.upsert.mock.calls[0][1].points[0];
+        expect(point.payload.kind).toBe('image_table');
+        expect(point.payload.image_hash).toBe('abc123');
+        expect(point.payload.referenced_image_ids).toEqual([]);
+        expect(point.payload.linked_text_ids).toEqual(['uuid-1', 'uuid-2']);
+        expect(point.payload.text).toBe('Eine Tabelle');
+        expect(point.payload.source).toBe('a.md');
+    });
+
+    it('upsertBatch omits the image fields when not provided (backward compatible)', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsertBatch([{ vector: [0.1], text: 'x', source: 'x.md' }]);
+
+        const point = clientMock.upsert.mock.calls[0][1].points[0];
+        expect(point.payload).not.toHaveProperty('kind');
+        expect(point.payload).not.toHaveProperty('image_hash');
+        expect(point.payload).not.toHaveProperty('referenced_image_ids');
+        expect(point.payload).not.toHaveProperty('linked_text_ids');
+    });
+
+    it('upsert passes kind/image_hash/referenced_image_ids/linked_text_ids through additively', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsert([0.1, 0.2], {
+            text: 'Eine Beschreibung',
+            source: 'a.md',
+            kind: 'image_description',
+            image_hash: 'abc123',
+            referenced_image_ids: ['h1'],
+            linked_text_ids: ['uuid-1']
+        });
+
+        const point = clientMock.upsert.mock.calls[0][1].points[0];
+        expect(point.payload.kind).toBe('image_description');
+        expect(point.payload.image_hash).toBe('abc123');
+        expect(point.payload.referenced_image_ids).toEqual(['h1']);
+        expect(point.payload.linked_text_ids).toEqual(['uuid-1']);
+    });
+
+    it('upsert omits the image fields when not provided (backward compatible)', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        await q.upsert([0.1], { text: 'x', source: 'x.md' });
+
+        const point = clientMock.upsert.mock.calls[0][1].points[0];
+        expect(point.payload).not.toHaveProperty('kind');
+        expect(point.payload).not.toHaveProperty('image_hash');
+        expect(point.payload).not.toHaveProperty('referenced_image_ids');
+        expect(point.payload).not.toHaveProperty('linked_text_ids');
+    });
+
+    it('idempotency: repeated upserts of the same text+source yield the same point id (reindex overwrites, no duplicate)', async () => {
+        const q = new QdrantService({ url: 'http://q', collection: 'research' });
+        const point = { vector: [0.1, 0.2], text: 'reindex me', source: 'a.md', kind: 'image_description' };
+
+        await q.upsertBatch([point]);
+        await q.upsertBatch([{ ...point, vector: [0.9, 0.9] }]);
+
+        expect(clientMock.upsert).toHaveBeenCalledTimes(2);
+        const ids = clientMock.upsert.mock.calls.map(([, payload]) => payload.points[0].id);
+        expect(ids[0]).toBe(ids[1]);
+
+        const hex = createHash('sha256').update('reindex me\0a.md').digest('hex');
+        const expectedId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+        expect(ids[0]).toBe(expectedId);
+    });
 });
 
 describe('Qdrant reconnect', () => {

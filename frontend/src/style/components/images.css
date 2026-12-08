@@ -1,0 +1,443 @@
+/* ===== Images page =====
+   Basis-Styles (Page-Layout, Stats, Status-Pills, Pagination, Filter) kommen
+   aus files.css (Wiederverwendung). Hier nur die neuen Klassen: Thumbnail-
+   Zelle, Beschreibung-Block und der Tabelle-Viewer (gerenderte table_json). */
+
+/* Thumbnail-Zelle in der Analyse-Liste */
+.images__thumb-cell {
+  width: 56px;
+}
+
+.images__thumb {
+  display: block;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background-color: var(--color-surface-alt);
+}
+
+/* Detail: vollständige Beschreibung (Prosa, keine Mono-Schrift) */
+.images__description {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--color-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Tabelle-Viewer (gerenderte table_json) */
+.images__table-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.images__table-viewer-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.images__table-viewer-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-1);
+}
+
+.images__table-viewer-grid {
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.images__table-viewer-grid th,
+.images__table-viewer-grid td {
+  border: 1px solid var(--color-border);
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  vertical-align: top;
+  color: var(--color-text);
+}
+
+.images__table-viewer-grid th {
+  background-color: var(--color-surface-alt);
+  font-weight: 600;
+}
+
+/* ===== Views-Umschalter (Liste/Galerie) in der Filter-Leiste ===== */
+.images__view-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.images__view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.images__view-toggle button:hover {
+  color: var(--color-text);
+}
+
+.images__view-toggle button.is-on {
+  color: var(--color-primary);
+  background-color: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+/* Thumbnail in der Listenansicht: klickbar → Lightbox */
+.images__thumb-btn {
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  cursor: zoom-in;
+}
+
+.images__thumb-btn:hover .images__thumb,
+.images__thumb-btn:focus-visible .images__thumb {
+  border-color: var(--color-primary);
+}
+
+/* ===== Detailgrad (Re-Analyse) ===== */
+.images__filter-field--detail {
+  flex: 0 0 auto;
+}
+
+.images__detail-select {
+  font: inherit;
+  font-size: var(--fs-xs);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.images__detail-select:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+/* ===== Galerieansicht ===== */
+.images__gallery-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.images__gallery-sort {
+  font: inherit;
+  font-size: var(--fs-xs);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.images__gallery-sort:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.images__gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+.images__gallery-card {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.images__gallery-card:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* Bildbereich der Karte (klickbar → Lightbox) */
+.images__gallery-open {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background-color: var(--color-surface-alt);
+  cursor: zoom-in;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+}
+
+.images__gallery-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--transition);
+}
+
+.images__gallery-open:hover .images__gallery-img,
+.images__gallery-open:focus-visible .images__gallery-img {
+  transform: scale(1.03);
+}
+
+/* Status- und Tabellen-Badge über dem Bild */
+.images__gallery-badge {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  background-color: color-mix(in srgb, var(--color-surface) 85%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.images__gallery-table-badge {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+}
+
+.images__gallery-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+.images__gallery-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.images__gallery-path {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.images__gallery-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.images__gallery-page {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--color-muted);
+}
+
+/* ===== Lightbox ===== */
+.images__lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  background-color: rgba(8, 10, 14, 0.9);
+}
+
+.images__lightbox-close,
+.images__lightbox-nav {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.images__lightbox-close:hover,
+.images__lightbox-nav:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.images__lightbox-close {
+  top: var(--space-4);
+  right: var(--space-4);
+  width: 36px;
+  height: 36px;
+}
+
+/* Umschalter Bild ↔ Tabelle (nur wenn eine Tabelle vorhanden ist) */
+.images__lightbox-view-toggle {
+  position: absolute;
+  z-index: 1;
+  top: var(--space-4);
+  left: var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-pill);
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.images__lightbox-view-toggle:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Tabellen-Ansicht in der Lightbox (Scrollbar, Surface-Hintergrund für
+   gute Lesbarkeit auf dem dunklen Overlay) */
+.images__lightbox-table {
+  max-width: min(920px, 92vw);
+  max-height: 70vh;
+  overflow: auto;
+  padding: var(--space-4);
+  background-color: var(--color-surface-alt);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+
+.images__lightbox-nav {
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+}
+
+.images__lightbox-nav--prev {
+  left: var(--space-4);
+}
+
+.images__lightbox-nav--next {
+  right: var(--space-4);
+}
+
+.images__lightbox-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.images__lightbox-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 240px;
+  min-height: 160px;
+}
+
+.images__lightbox-img {
+  max-width: 92vw;
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+
+.images__lightbox-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: var(--fs-sm);
+}
+
+.images__lightbox-error {
+  color: #fca5a5;
+  font-size: var(--fs-sm);
+}
+
+.images__lightbox-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.images__lightbox-name {
+  color: rgba(255, 255, 255, 0.95);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.images__lightbox-meta {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+/* Beschreibung im Lightbox-Overlay (volltextlich, bei Bedarf scrollbar) */
+.images__lightbox-description {
+  margin: 0;
+  max-width: min(720px, 88vw);
+  max-height: 16vh;
+  overflow-y: auto;
+  text-align: left;
+  color: var(--color-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  margin-top: var(--space-10);
+  background-color: var(--color-surface-alt);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+}
+
+/* Mit Beschreibung: Bild etwas höher begrenzen, damit alles in den
+   Viewport passt. */
+.images__lightbox-figure--with-desc .images__lightbox-img {
+  max-height: 54vh;
+}

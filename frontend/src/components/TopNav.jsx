@@ -6,6 +6,7 @@ export default function TopNav() {
   const location = useLocation();
   const isDashboard = location.pathname.startsWith('/dashboard');
   const isFiles = location.pathname.startsWith('/files');
+  const isImages = location.pathname.startsWith('/images');
   const isSettings = location.pathname.startsWith('/settings');
   const isLogs = location.pathname.startsWith('/logs');
 
@@ -22,6 +23,12 @@ export default function TopNav() {
         className={() => `topnav__link${isFiles ? ' topnav__link--active' : ''}`}
       >
         {t('nav.files')}
+      </NavLink>
+      <NavLink
+        to="/images"
+        className={() => `topnav__link${isImages ? ' topnav__link--active' : ''}`}
+      >
+        {t('nav.images')}
       </NavLink>
       <NavLink
         to="/settings/server"

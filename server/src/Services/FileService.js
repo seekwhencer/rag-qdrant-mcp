@@ -63,9 +63,10 @@ class FileService {
      * @param {object} [params.qdrant] - QdrantService (von Router via search; nur für DoclingProcessor)
      * @param {object} [params.embeddings] - EmbeddingsService (von Router via search; nur für DoclingProcessor)
      * @param {object} [params.images] - ImageStore (optional; Bild-Liste/-Auflösung + DoclingProcessor)
+     * @param {object} [params.imageAnalysisService] - ImageAnalysisService (an DoclingProcessor durchgereicht; imageLinker wird abgeleitet)
      * @param {number} [params.broadcastDebounceMs=100] - Broadcast-Debounce
      */
-    constructor({ config, logger, database, store, queueStore, processor, queue, watcher, watcherFactory, qdrant, embeddings, images, broadcastDebounceMs = 100 } = {}) {
+    constructor({ config, logger, database, store, queueStore, processor, queue, watcher, watcherFactory, qdrant, embeddings, images, imageAnalysisService, broadcastDebounceMs = 100 } = {}) {
         if (!config || !config.storage) {
             throw new Error('FileService requires a config with a storage group');
         }
@@ -87,6 +88,7 @@ class FileService {
         this.qdrant = qdrant;
         this.embeddings = embeddings;
         this.images = images;
+        this.imageAnalysisService = imageAnalysisService || null;
         this.processor = processor || this.createProcessor();
         this.queue = queue || new FileQueue({ config, processor: this.processor, logger: this.logger });
 
@@ -152,6 +154,8 @@ class FileService {
             embeddings: this.embeddings,
             qdrant: this.qdrant,
             images: this.images,
+            imageAnalysisService: this.imageAnalysisService,
+            imageLinker: this.imageAnalysisService?.imageLinker || null,
             logger: this.logger
         });
     }

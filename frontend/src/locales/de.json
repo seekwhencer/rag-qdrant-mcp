@@ -2,6 +2,7 @@
   "nav": {
     "dashboard": "Dashboard",
     "files": "Dateien",
+    "images": "Bilder",
     "settings": "Einstellungen",
     "logs": "Logs",
     "about": "Über"
@@ -214,6 +215,122 @@
       }
     }
   },
+  "images": {
+    "title": "Bilder",
+    "subtitle": "LLM-Bildanalyse",
+    "live": "Live",
+    "offline": "Offline",
+    "updated": "Aktualisiert",
+    "loading": "Lädt…",
+    "error": "Verbindung zum Images-Stream fehlgeschlagen.",
+    "retry": "Erneut versuchen",
+    "pageSize": {
+      "label": "Pro Seite",
+      "all": "Alle"
+    },
+    "stats": {
+      "pending": "Ausstehend",
+      "processing": "In Bearbeitung",
+      "done": "Fertig",
+      "error": "Fehler",
+      "images": "Bilder",
+      "tables": "Tabellen"
+    },
+    "queue": {
+      "title": "Analyse-Queue",
+      "file": "Datei",
+      "image": "Bild",
+      "page": "Seite",
+      "status": "Status",
+      "retries": "Versuche",
+      "error": "Fehler",
+      "enqueuedAt": "Eingestellt",
+      "actions": "Aktionen",
+      "pause": "Pause",
+      "resume": "Fortsetzen",
+      "retryErrored": "Fehler neu starten"
+    },
+    "list": {
+      "title": "Analysen",
+      "file": "Datei",
+      "image": "Bild",
+      "page": "Seite",
+      "status": "Status",
+      "table": "Tabelle",
+      "tableBadge": "Tabelle",
+      "description": "Beschreibung",
+      "updatedAt": "Aktualisiert"
+    },
+    "detail": {
+      "expand": "Aufklappen",
+      "collapse": "Zuklappen",
+      "loading": "Lädt…",
+      "loadError": "Analyse-Details konnten nicht geladen werden.",
+      "description": "Beschreibung",
+      "table": "Tabelle",
+      "model": "Modell",
+      "error": "Fehler",
+      "retries": "Versuche",
+      "retryAt": "Nächster Versuch",
+      "indexedAt": "Indexiert",
+      "createdAt": "Erstellt",
+      "updatedAt": "Aktualisiert"
+    },
+    "status": {
+      "pending": "Ausstehend",
+      "processing": "In Bearbeitung",
+      "done": "Fertig",
+      "error": "Fehler",
+      "skipped": "Übersprungen"
+    },
+    "empty": {
+      "queue": "Keine aktiven Analyse-Jobs.",
+      "list": "Noch keine Bild-Analysen."
+    },
+    "actions": {
+      "reanalyze": "Erneut analysieren"
+    },
+    "detailLevel": {
+      "label": "Detailgrad",
+      "hint": "Detailgrad für die Re-Analyse: ausführlichere Bildbeschreibung (mehr Tokens)",
+      "standard": "Standard",
+      "detailed": "Ausführlich",
+      "exhaustive": "Maximal"
+    },
+    "filter": {
+      "q": "Stichwort",
+      "qPlaceholder": "Pfad oder Bild durchsuchen…",
+      "clear": "Löschen",
+      "reset": "Filter zurücksetzen",
+      "isTable": {
+        "all": "Alle",
+        "yes": "Nur Tabellen",
+        "no": "Ohne Tabellen"
+      }
+    },
+    "view": {
+      "label": "Ansicht",
+      "list": "Liste",
+      "gallery": "Galerie"
+    },
+    "gallery": {
+      "sort": "Sortieren"
+    },
+    "sort": {
+      "asc": "Aufsteigend sortieren",
+      "desc": "Absteigend sortieren"
+    },
+    "lightbox": {
+      "open": "Bild öffnen",
+      "close": "Schließen",
+      "prev": "Vorheriges Bild",
+      "next": "Nächstes Bild",
+      "loading": "Bild wird geladen…",
+      "error": "Bild konnte nicht geladen werden.",
+      "showTable": "Tabelle anzeigen",
+      "showImage": "Bild anzeigen"
+    }
+  },
   "pages": {
     "logs": {
       "title": "Logs",
@@ -350,7 +467,44 @@
       "key": "API-Key",
       "keyHint": "Leer lassen = unverändert. Wird als `Authorization: Bearer <key>` gesendet. Env `CHAT_KEY`/`VISION_KEY` hat Vorrang.",
       "statusPollIntervalSec": "Status-Poll-Intervall (Sek.)",
-      "statusPollIntervalSecHint": "Wie oft der Chat-/Vision-Endpunkt auf Status geprüft wird (Dashboard)."
+      "statusPollIntervalSecHint": "Wie oft der Chat-/Vision-Endpunkt auf Status geprüft wird (Dashboard).",
+      "analyzeImages": "Bild-Analyse",
+      "analyzeImagesHint": "Extrahierte Bilder automatisch per Vision-Modell analysieren (Beschreibung + Tabellen-Extraktion). Opt-in.",
+      "analysisConcurrency": "Parallele Analysen",
+      "analysisConcurrencyHint": "Max. gleichzeitige Vision-Calls (1–16).",
+      "analysisPollIntervalSec": "Sweep-Intervall (Sek.)",
+      "analysisPollIntervalSecHint": "Wie oft die Queue nach neuen oder hängenden Analysen sucht.",
+      "analysisMaxRetries": "Max. Retries",
+      "analysisMaxRetriesHint": "Wiederholungsversuche pro Bild, bevor es als Fehler markiert wird.",
+      "analysisRetryDelaySec": "Retry-Verzögerung (Sek.)",
+      "analysisRetryDelaySecHint": "Wartezeit zwischen zwei Wiederholungsversuchen.",
+      "analysisTimeoutSec": "Timeout pro Call (Sek.)",
+      "analysisTimeoutSecHint": "Max. Laufzeit pro Vision-Call.",
+      "analysisPrompt": "Analyse-Prompt",
+      "analysisPromptHint": "Prompt für die Bild-Analyse (Override des Standard-Prompts).",
+      "analysisTemperature": "Temperatur",
+      "analysisTemperatureHint": "Sampling-Temperatur pro Vision-Call (0–2, 0 = deterministisch).",
+      "maxTokensGroup": "Max. Tokens pro Detailgrad",
+      "analysisMaxTokens": "Standard",
+      "analysisMaxTokensHint": "Obergrenze für die Antwortlänge pro Bild beim Detailgrad Standard.",
+      "analysisMaxTokensDetailed": "Ausführlich",
+      "analysisMaxTokensDetailedHint": "Obergrenze für die Antwortlänge pro Bild beim Detailgrad Ausführlich.",
+      "analysisMaxTokensExhaustive": "Maximal",
+      "analysisMaxTokensExhaustiveHint": "Obergrenze für die Antwortlänge pro Bild beim Detailgrad Maximal.",
+      "analysisIncludeContext": "Datei-Kontext einbeziehen",
+      "analysisIncludeContextHint": "Datei-Pfad, Seite und Caption in den Prompt aufnehmen.",
+      "analysisIndexTargets": "Qdrant-Index-Ziele",
+      "analysisIndexTargetsHint": "Was in Qdrant indexiert wird: Beschreibung, Tabelle oder beides.",
+      "analysisMaxImageBytes": "Max. Bildgröße (MB)",
+      "analysisMaxImageBytesHint": "Bilder über diesem Limit werden übersprungen.",
+      "analysisMultipleTables": "Mehrere Tabellen",
+      "analysisMultipleTablesHint": "Mehrere Tabellen pro Bild extrahieren (tables[]-Array) statt nur der dominanten.",
+      "resolveImageLinks": "Bild-Verknüpfungen auflösen",
+      "resolveImageLinksHint": "Text-Treffer mit Bildkontext und Bild-Treffer mit Textkontext anreichern (Retrieval-Zeit).",
+      "maxImagesPerResult": "Max. Bilder pro Ergebnis",
+      "maxImagesPerResultHint": "Token-Budget: wie viele Bilder pro Suchergebnis als echte Bild-Payloads gesendet werden.",
+      "linkFallbackPages": "Fallback-Seitenradius",
+      "linkFallbackPagesHint": "±N Seiten für den Fallback der Text-zu-Bild-Verknüpfung."
     },
     "mcp": {
       "title": "MCP",
@@ -498,7 +652,7 @@
         },
         {
           "title": "MCP-Server",
-          "desc": "Über Streamable HTTP (/mcp): ask-, search-, get_collections-, list_images- und get_image-Tools sowie Prompts für KI-Assistenten."
+          "desc": "Über Streamable HTTP (/mcp): ask-, search-, get_collections-, list_images-, get_image- und get_image_analysis-Tools sowie Prompts für KI-Assistenten."
         },
         {
           "title": "Datei-Pipeline",
